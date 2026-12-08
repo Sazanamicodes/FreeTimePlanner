@@ -1,0 +1,160 @@
+@page "/"
+@implements IAsyncDisposable
+@inject PlannerService Planner
+<PageTitle>FreeTime Planner</PageTitle>
+<div class="intro"><div><h1>Make the most of your free time ✨</h1><p>Plan your day, collect what you'd love to do, and get suggestions.</p></div><button class="btn" @onclick="NewSchedule">+ Add schedule</button></div>
+@if (message is not null) { <div class="feedback" role="status">@message</div> }
+@if (error is not null) { <div class="feedback error" role="alert">@error</div> }
+<fieldset disabled="@busy" class="workspace">
+@if (selectedActivityId is not null) { <div class="placement-notice" role="status">Drop the activity onto free time, or click a green block to place it. <button type="button" class="mini" @onclick="EndDrag">Cancel placement</button></div> }
+<div class="layout">
+    <main class="card">
+        <div class="cardhead"><h2>📅 Weekly planner</h2><div class="calendar-actions"><button class="iconbtn" aria-label="Previous week" @onclick="() => SelectDay(day.AddDays(-7))">‹</button><span class="week-label">@Monday.ToString("MMM d") – @Monday.AddDays(6).ToString("MMM d, yyyy")</span><button class="iconbtn" aria-label="Next week" @onclick="() => SelectDay(day.AddDays(7))">›</button></div></div>
+        <div class="weekday-strip">@for (var i = 0; i < 7; i++) { var date = Monday.AddDays(i); <button class="daybtn @(date == day ? "active" : "")" aria-pressed="@(date == day)" @onclick="() => SelectDay(date)"><span class="dayname">@date.ToString("ddd")</span><span class="num">@date.Day</span></button> }</div>
+        <section class="agenda"><div class="agenda-top"><strong>@day.ToString("dddd, MMMM d")</strong><span class="caption">@snapshot.Schedules.Count scheduled</span></div>
+            @foreach (var row in Agenda)
+            {
+                <div class="slot"><span class="time">@row.Start.ToString("HH:mm")</span>
+                @if (row.Entry is { } entry) { <div class="event calendar-event @(entry.Source == "Suggestion" ? "suggested" : "manual")"><button type="button" class="event-open" aria-label="@($"Edit {entry.Title}: date and time")" @onclick="() => EditSchedule(entry)"><span class="event-title">@entry.Title</span><span class="event-meta">@entry.Start.ToString("MMM d, HH:mm")–@entry.End.ToString("MMM d, HH:mm") · @entry.Source @entry.Location</span><span class="event-edit-hint">Click to change date or time</span></button><button type="button" class="mini event-delete" aria-label="@($"Delete {entry.Title}")" @onclick="() => Run(() => Planner.DeleteScheduleAsync(entry.Id))">Delete</button></div> }
+                else { <button type="button" class="free free-edit @(selectedActivityId is not null ? "drop-ready" : "")" aria-label="@(selectedActivityId is null ? "Edit free time range" : "Place selected activity in this free time")" @onclick="() => ClickFreeTime(row.Start, row.End)" @ondragover:preventDefault="true" @ondrop:preventDefault="true" @ondrop="() => DropActivity(row.Start, row.End)"><span>✧ Free time · @((row.End-row.Start).TotalMinutes) min<span class="free-edit-hint">@(selectedActivityId is null ? "Click to change the time range" : "Drop here or click to place the selected activity")</span></span><span>@row.Start.ToString("HH:mm")–@row.End.ToString("HH:mm")</span></button> }
+                </div>
+            }
+            @if (!RemainingSlots.Any()) { <p class="caption">No remaining free time on this day.</p> }
+            <div class="availability-toolbar"><span class="caption">Availability: @(snapshot.Availability.Count == 0 ? "No available hours" : string.Join(", ", snapshot.Availability.Select(w => $"{w.Start:HH:mm}–{w.End:HH:mm}")))</span><button type="button" class="btn secondary" @onclick="EditAvailability">Edit free time range</button></div>
+        </section>
+    </main>
+    <aside class="sidebar">
+        <section class="card sidecard"><div class="sidetop"><h2>💡 Want-to-do list</h2><span class="count">@snapshot.Activities.Count</span></div>
+            @foreach (var activity in snapshot.Activities) { <div class="task"><div class="task-icon">✦</div><div class="task-main"><strong>@activity.Title</strong><div class="task-info">@activity.DurationMinutes min · Priority @activity.Priority · Interest @activity.Interest · @activity.ActivityType</div><div class="actions"><button type="button" class="mini" @onclick="() => SelectActivity(activity.Id)">Place in calendar</button><button class="mini" @onclick="() => EditActivity(activity)">Edit</button><button class="mini" @onclick="() => Run(() => Planner.DeleteActivityAsync(activity.Id))">Remove</button></div></div></div> }
+            @if (snapshot.Activities.Count == 0) { <p class="task-empty">Add something you would love to do.</p> }
+            <button class="btn secondary full" @onclick="NewActivity">+ Add activity</button>
+        </section>
+        <section class="card sidecard suggestcard"><div class="sidetop"><h2>✨ Smart suggestions</h2></div><p>Preview activities that fit your free time. An activity enters your calendar only when you add it to the selected day.</p><button class="btn full" @onclick="FindSuggestions">Find something to do →</button>
+            <NotificationSettings />
+            <FreeTimePrompt @ref="prompt" Paused="@(busy || showSchedule || showActivity || showAvailability || selectedActivityId is not null)" OnScheduled="SelectDay" />
+            <p class="notice">Find suggestions here any time, including after closing a popup.</p>
+        </section>
+    </aside>
+</div>
+@if (showSchedule)
+{
+    <div class="schedule-dialog-backdrop" @onclick="() => showSchedule = false">
+        <div class="schedule-dialog" role="dialog" aria-modal="true" aria-labelledby="schedule-heading" @onclick:stopPropagation="true" @onkeydown="CloseScheduleOnEscape">
+            @if (error is not null) { <div class="feedback error" role="alert">@error</div> }
+            <ScheduleEditor @key="schedule" Model="schedule" Submit="SaveSchedule" Cancel="() => showSchedule = false" />
+        </div>
+    </div>
+}
+@if (showAvailability)
+{
+    <div class="schedule-dialog-backdrop">
+        <div class="schedule-dialog" role="dialog" aria-modal="true" aria-labelledby="availability-heading">
+            @if (error is not null) { <div class="feedback error" role="alert">@error</div> }
+            <AvailabilityEditor Model="availability" Date="day" Submit="SaveAvailability" Cancel="() => showAvailability = false" />
+        </div>
+    </div>
+}
+@if (showActivity) { <div class="editor"><ActivityEditor Model="activityModel" Submit="SaveActivity" Cancel="() => showActivity = false" /></div> }
+</fieldset>
+@code {
+    private DateTime day = DateTime.Today;
+    private DateTime currentTime = DateTime.Now;
+    private readonly CancellationTokenSource clockLifetime = new();
+    private Task? clockTask;
+    private IReadOnlyList<TimeSlot> RemainingSlots => PlanningEngine.FreeTimeForDay(snapshot.FreeTime, day, currentTime);
+    private DateTime Monday => day.AddDays(-((int)day.DayOfWeek + 6) % 7);
+    private PlannerSnapshot snapshot = new([], [], [], []);
+    private ScheduleEntry schedule = new();
+    private Activity activityModel = new();
+    private bool showSchedule, showActivity, showAvailability, busy;
+    private FreeTimePrompt? prompt;
+    private AvailabilityRule availability = new();
+    private string? message, error, selectedActivityId;
+    private record AgendaRow(DateTime Start, DateTime End, ScheduleEntry? Entry);
+    private IEnumerable<AgendaRow> Agenda => snapshot.Schedules.Select(s => new AgendaRow(s.Start, s.End, s))
+        .Concat(RemainingSlots.Select(s => new AgendaRow(s.Start, s.End, null))).OrderBy(r => r.Start);
+    protected override async Task OnInitializedAsync() => await Refresh();
+    protected override Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) clockTask = UpdateClockAsync(clockLifetime.Token);
+        return Task.CompletedTask;
+    }
+    private async Task UpdateClockAsync(CancellationToken token)
+    {
+        try
+        {
+            // Refresh at minute boundaries without reloading data or interrupting an editor.
+            while (!token.IsCancellationRequested)
+            {
+                var now = DateTime.Now;
+                var delay = TimeSpan.FromTicks(TimeSpan.TicksPerMinute - now.Ticks % TimeSpan.TicksPerMinute);
+                await Task.Delay(delay, token);
+                await InvokeAsync(() => { currentTime = DateTime.Now; StateHasChanged(); });
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+    public async ValueTask DisposeAsync()
+    {
+        await clockLifetime.CancelAsync();
+        if (clockTask is not null) await clockTask;
+        clockLifetime.Dispose();
+    }
+
+    private async Task Refresh() => await Run(() => Task.CompletedTask, false);
+    private async Task FindSuggestions()
+    {
+        if (prompt is not null) await prompt.ShowSuggestionsAsync(day);
+    }
+    private void CloseScheduleOnEscape(KeyboardEventArgs args) { if (args.Key == "Escape") showSchedule = false; }
+    private async Task SelectDay(DateTime date) { selectedActivityId = null; day = date.Date; showSchedule = showActivity = showAvailability = false; await Refresh(); }
+    private void SelectActivity(string id) { if (!busy) { selectedActivityId = id; error = null; } }
+    private void EndDrag() => selectedActivityId = null;
+    private Task ClickFreeTime(DateTime start, DateTime end)
+    {
+        if (selectedActivityId is not null) return DropActivity(start, end);
+        EditAvailability();
+        return Task.CompletedTask;
+    }
+    private async Task DropActivity(DateTime start, DateTime end)
+    {
+        var id = selectedActivityId;
+        selectedActivityId = null;
+        if (id is null || busy) return;
+        var remaining = PlanningEngine.RemainingFreeTime([new(start, end)], DateTime.Now);
+        if (remaining.Count == 0) { error = "This free-time block has already passed."; return; }
+        start = remaining[0].Start;
+        var activity = snapshot.Activities.FirstOrDefault(a => a.Id == id);
+        if (activity is null) { error = "This activity is no longer available. Refresh the planner."; return; }
+        if (activity.DurationMinutes > (end - start).TotalMinutes)
+        {
+            error = $"{activity.Title} needs {activity.DurationMinutes} minutes and does not fit this free-time block.";
+            return;
+        }
+        await Run(() => Planner.ScheduleActivityAsync(id, start), successMessage: "Activity added to your calendar. Click it to change its date or time.");
+    }
+    private void EditAvailability()
+    {
+        availability = new() { DayOfWeek = ((int)day.DayOfWeek + 6) % 7 + 1,
+            StartTime = snapshot.Availability.FirstOrDefault()?.Start.ToString("HH:mm") ?? "09:00",
+            EndTime = snapshot.Availability.LastOrDefault()?.End.ToString("HH:mm") ?? "23:00" };
+        error = null;
+        showAvailability = true;
+    }
+    private Task SaveAvailability() => Run(async () => { await Planner.SaveAvailabilityAsync(day, availability); showAvailability = false; }, successMessage: "Availability saved for this date only. Other dates are unchanged.");
+    private void NewSchedule() { schedule = new() { Start = day.AddHours(9), End = day.AddHours(10) }; showSchedule = true; }
+    private void NewActivity() { activityModel = new(); showActivity = true; }
+    private void EditSchedule(ScheduleEntry s) { schedule = new() { Id = s.Id, Title = s.Title, Start = s.Start, End = s.End, Location = s.Location, ActivityId = s.ActivityId, Source = s.Source }; showSchedule = true; }
+    private void EditActivity(Activity a) { activityModel = new() { Id = a.Id, Title = a.Title, DurationMinutes = a.DurationMinutes, Priority = a.Priority, Interest = a.Interest, ActivityType = a.ActivityType }; showActivity = true; }
+    private async Task SaveSchedule() => await Run(async () => { await Planner.SaveScheduleAsync(schedule); day = schedule.Start.Date; showSchedule = false; });
+    private async Task SaveActivity() => await Run(async () => { await Planner.SaveActivityAsync(activityModel); showActivity = false; }, successMessage: "Activity saved to your want-to-do list. Choose a suggestion to add it to your calendar.");
+    private async Task Run(Func<Task> action, bool notify = true, string successMessage = "Planner updated and saved.")
+    {
+        if (busy) return;
+        busy = true; error = message = null;
+        try { await action(); snapshot = await Planner.LoadAsync(day); currentTime = DateTime.Now; if (notify) message = successMessage; }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.DataAnnotations.ValidationException) { error = ex.Message; }
+        catch (Exception) { error = "The planner could not access its database. Please reload and try again."; }
+        finally { busy = false; }
+    }
+}

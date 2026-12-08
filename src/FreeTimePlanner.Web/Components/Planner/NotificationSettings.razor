@@ -1,0 +1,92 @@
+@using FreeTimePlanner.Web.Notifications
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@inject PushManager Push
+<section class="notification-settings">
+    <h3>Phone notifications</h3>
+    <p class="notice">Receive reminders and suggestions even when this page is closed. The planner server must stay online.</p>
+    <label class="prompt-toggle"><input type="checkbox" @bind="reminders" /> Schedule reminders (5 minutes before)</label>
+    <label class="prompt-toggle"><input type="checkbox" @bind="suggestions" /> Free-time suggestions (30&ndash;60 minutes apart)</label>
+    <p class="notice">Suggestions arrive only when an activity fits your free time, between 08:00 and 23:00 in the planner timezone.</p>
+    @if (!Push.Configured) { <p class="notice">Setup needed: configure Push:Subject with your contact email (mailto:you@example.com) or your HTTPS site URL.</p> }
+    <div class="actions">
+        <button type="button" @ref="enableButton" class="primary" disabled="@(!supported || !Push.Configured || working)">@(enabled ? "Save notification settings" : "Enable notifications")</button>
+        @if (enabled) { <button type="button" class="btn secondary" disabled="@working" @onclick="Test">Send test</button><button type="button" class="btn secondary" disabled="@working" @onclick="Disable">Turn off</button> }
+    </div>
+    @if (status is not null) { <p class="notice" role="status">@status</p> }
+</section>
+@code {
+    private IJSObjectReference? module;
+    private DotNetObjectReference<NotificationSettings>? reference;
+    private ElementReference enableButton;
+    private bool supported, enabled, working, reminders = true, suggestions = true;
+    private string? id, status;
+    private sealed class BrowserStatus
+    {
+        public bool Supported { get; set; }
+        public bool Subscribed { get; set; }
+        public string? DeviceId { get; set; }
+        public string? Message { get; set; }
+    }
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            reference = DotNetObjectReference.Create(this);
+            module = await JS.InvokeAsync<IJSObjectReference>("import", "./notifications.js");
+            var result = await module.InvokeAsync<BrowserStatus>("initialize", enableButton, reference, Push.PublicKey);
+            supported = result.Supported;
+            id = result.DeviceId;
+            status = result.Message;
+            if (result.Subscribed && id is not null)
+            {
+                var preferences = await Push.GetDeviceAsync(id);
+                enabled = preferences?.Enabled == true;
+                if (preferences is not null) { reminders = preferences.Reminders; suggestions = preferences.Suggestions; }
+            }
+        }
+        catch (Exception) { status = "Could not initialize notifications. Check HTTPS and browser support, then reload."; }
+        StateHasChanged();
+    }
+    [JSInvokable] public async Task RegisterDevice(BrowserSubscription subscription)
+    {
+        try
+        {
+            await Push.SubscribeAsync(subscription, reminders, suggestions);
+            id = subscription.DeviceId;
+            enabled = true;
+            status = "Notifications enabled for this device. Use Send test to check delivery.";
+        }
+        catch (Exception ex) when (ex is InvalidOperationException) { status = ex.Message; }
+        catch (Exception) { status = "The server could not save this subscription. Please try again."; }
+        StateHasChanged();
+    }
+    [JSInvokable] public void NotificationError(string message) { status = message; StateHasChanged(); }
+    private async Task Test()
+    {
+        if (id is null) return;
+        working = true;
+        try { await Push.TestAsync(id); status = "The push service accepted the test. Check your phone's notifications."; }
+        catch (Exception ex) when (ex is InvalidOperationException) { status = ex.Message; }
+        catch (Exception) { status = "Could not send the test. Check the server's network connection and configuration."; }
+        finally { working = false; }
+    }
+    private async Task Disable()
+    {
+        if (id is null || module is null) return;
+        working = true;
+        try { await Push.DisableAsync(id); enabled = false; await module.InvokeVoidAsync("unsubscribe"); status = "Notifications turned off for this device."; }
+        catch (Exception) { status = "Could not finish turning off notifications. Check your browser's notification settings."; }
+        finally { working = false; }
+    }
+    public async ValueTask DisposeAsync()
+    {
+        if (module is not null)
+        {
+            try { await module.InvokeVoidAsync("detach", enableButton); await module.DisposeAsync(); }
+            catch (JSDisconnectedException) { }
+        }
+        reference?.Dispose();
+    }
+}

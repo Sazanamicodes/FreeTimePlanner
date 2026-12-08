@@ -1,0 +1,12 @@
+<article class="recommendation">
+    <span class="preview-label">Suggestion &middot; Not scheduled</span>
+    <div><span class="eyebrow">@Model.Start.ToString("HH:mm") &ndash; @Model.End.ToString("HH:mm")</span><h3>@Model.Title</h3><p>@((Model.End - Model.Start).TotalMinutes) min &middot; Priority @Model.Priority &middot; Interest @Model.Interest</p></div>
+    <div class="actions"><button class="primary" type="button" disabled="@Disabled" @onclick="Accept">@AcceptLabel</button><button type="button" disabled="@Disabled" @onclick="Reject">Skip today</button></div>
+</article>
+@code {
+    [Parameter, EditorRequired] public Recommendation Model { get; set; } = default!;
+    [Parameter] public string AcceptLabel { get; set; } = "Add to today";
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public EventCallback Accept { get; set; }
+    [Parameter] public EventCallback Reject { get; set; }
+}

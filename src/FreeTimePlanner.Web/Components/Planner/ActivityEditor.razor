@@ -1,0 +1,14 @@
+<section class="panel">
+    <div class="section-title"><h2>@(string.IsNullOrEmpty(Model.Id) ? "Something you want to do" : "Edit activity")</h2><span class="badge">02</span></div>
+    <EditForm Model="Model" OnValidSubmit="Submit" FormName="activity">
+        <DataAnnotationsValidator/><ValidationSummary/>
+        <label>Activity<InputText @bind-Value="Model.Title" placeholder="e.g. Read a chapter" /></label>
+        <div class="form-grid thirds"><label>Minutes<InputNumber @bind-Value="Model.DurationMinutes" min="1" max="840" /></label><label>Priority (1–5)<InputNumber @bind-Value="Model.Priority" min="1" max="5" /></label><label>Interest (1–5)<InputNumber @bind-Value="Model.Interest" min="1" max="5" /></label></div>
+        <label>Type<InputSelect @bind-Value="Model.ActivityType"><option value="OneTime">One time</option><option value="Repeatable">Repeatable</option></InputSelect></label><div class="actions"><button class="primary" type="submit">Save activity</button><button type="button" @onclick="Cancel">Cancel</button></div>
+    </EditForm>
+</section>
+@code {
+    [Parameter, EditorRequired] public Activity Model { get; set; } = new();
+    [Parameter] public EventCallback Submit { get; set; }
+    [Parameter] public EventCallback Cancel { get; set; }
+}

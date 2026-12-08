@@ -1,0 +1,158 @@
+@implements IAsyncDisposable
+@inject PlannerService Planner
+@inject ILogger<FreeTimePrompt> Logger
+<div class="prompt-controls">
+    <label class="prompt-toggle"><input type="checkbox" @bind="enabled" /> Free-time popups</label>
+    <p class="notice">A suggestion when you open the page during free time, then every 5&ndash;10 minutes. You can also use Find something to do whenever you like.</p>
+    <button type="button" class="btn secondary" disabled="@(Paused || loading)" @onclick="Preview">Preview popup</button>
+</div>
+@if (visible)
+{
+    <div class="schedule-dialog-backdrop">
+        <section class="schedule-dialog suggestion-popup" role="dialog" aria-modal="true" aria-labelledby="prompt-title" aria-describedby="prompt-description" @onkeydown="HandleKey">
+            <div class="suggestion-popup-heading"><h2 id="prompt-title">Find something to do</h2><button type="button" class="mini" disabled="@saving" aria-label="Close suggestions" @onclick="Dismiss">Close</button></div>
+            <p id="prompt-description" class="notice">@suggestionDay.ToString("dddd, MMMM d") &middot; @(preview ? "Preview only" : "Choose an activity for your free time")</p>
+            @if (automatic && suggestions.FirstOrDefault() is { } openingSuggestion)
+            {
+                <p class="prompt-invitation">How about @((openingSuggestion.End - openingSuggestion.Start).TotalMinutes) minutes of <strong>@openingSuggestion.Title</strong>?</p>
+            }
+            @if (preview) { <p class="notice">This preview uses the same cards as real suggestions. Use Find something to do to add or skip activities.</p> }
+            @if (error is not null) { <p class="feedback error" role="alert">@error</p> }
+            @foreach (var item in suggestions)
+            {
+                <RecommendationCard @key="item.ActivityId" Model="item" AcceptLabel="@AcceptLabel" Disabled="@(saving || preview)" Accept="() => Decide(item, true)" Reject="() => Decide(item, false)" />
+            }
+            @if (suggestions.Count == 0) { <p class="notice">No activities fit the remaining free time. Add an activity or change your available hours.</p> }
+            <p class="notice">Maybe later raises the displayed activities' priority by 1 (up to 5). Close leaves priority unchanged. Skip today hides an activity for this day.</p>
+            <div class="actions"><button type="button" class="btn secondary" disabled="@saving" autofocus @onclick="MaybeLater">@(preview ? "Close preview" : "Maybe later")</button></div>
+        </section>
+    </div>
+}
+@code {
+    [Parameter] public bool Paused { get; set; }
+    [Parameter] public EventCallback<DateTime> OnScheduled { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private Task? timerTask;
+    private bool enabled = true, visible, preview, automatic, saving, loading, disposed;
+    private bool openingCheckPending = true;
+    private DateTime suggestionDay;
+    private IReadOnlyList<Recommendation> suggestions = [];
+    private string? error;
+    private string AcceptLabel => suggestionDay == DateTime.Today ? "Add to today" : "Add to selected day";
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // Only runs after the interactive connection is established, never during prerendering.
+        if (firstRender) timerTask = RunTimerAsync(lifetime.Token);
+        // Initial data loading can pause the child on its first render. Check on the next ready render.
+        if (openingCheckPending && !Paused && !disposed)
+        {
+            openingCheckPending = false;
+            await TryShowAutomaticAsync();
+        }
+    }
+    private async Task TryShowAutomaticAsync()
+    {
+        if (!enabled || Paused || visible || loading || disposed) return;
+        loading = true;
+        try
+        {
+            var now = DateTime.Now;
+            var candidate = await Planner.GetFreeTimePromptAsync(now);
+            if (candidate is null || !enabled || Paused || visible || disposed) return;
+            suggestionDay = now.Date;
+            suggestions = [candidate];
+            preview = false;
+            automatic = true;
+            error = null;
+            visible = true;
+            StateHasChanged();
+        }
+        catch (Exception ex) { Logger.LogWarning(ex, "Could not load a free-time prompt."); }
+        finally { loading = false; }
+    }
+    private async Task RunTimerAsync(CancellationToken token)
+    {
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                await Task.Delay(TimeSpan.FromMinutes(Random.Shared.Next(5, 11)), token);
+                await InvokeAsync(TryShowAutomaticAsync);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+    public async Task ShowSuggestionsAsync(DateTime day)
+    {
+        if (Paused || loading || saving || disposed) return;
+        loading = true;
+        preview = false;
+        automatic = false;
+        error = null;
+        suggestionDay = day.Date;
+        suggestions = [];
+        try { suggestions = await Planner.GetSuggestionOptionsAsync(suggestionDay, DateTime.Now); }
+        catch (Exception ex) { Logger.LogWarning(ex, "Could not load suggestions."); error = "Could not load suggestions. Please try again."; }
+        finally { loading = false; }
+        if (disposed || Paused) return;
+        visible = true;
+        StateHasChanged();
+    }
+    private async Task Preview()
+    {
+        await ShowSuggestionsAsync(DateTime.Today);
+        if (!visible || disposed) return;
+        preview = true;
+        if (suggestions.Count == 0 && error is null)
+        {
+            try
+            {
+                var snapshot = await Planner.LoadAsync(DateTime.Today);
+                var activity = snapshot.Activities.FirstOrDefault();
+                var start = DateTime.Today.AddHours(18);
+                suggestions = [new(activity?.Id ?? "preview", activity?.Title ?? "Read a chapter", start,
+                    start.AddMinutes(activity?.DurationMinutes ?? 30), activity?.Priority ?? 3, activity?.Interest ?? 3)];
+            }
+            catch (Exception ex) { Logger.LogWarning(ex, "Could not load preview activity."); }
+        }
+    }
+    private async Task MaybeLater()
+    {
+        if (saving) return;
+        if (preview) { Dismiss(); return; }
+        saving = true;
+        try
+        {
+            await Planner.BoostPrioritiesAsync(suggestions.Select(x => x.ActivityId));
+            visible = false;
+            await OnScheduled.InvokeAsync(suggestionDay);
+        }
+        catch (Exception ex) { Logger.LogWarning(ex, "Could not postpone suggestions."); error = "Could not save the priority change. Please try again."; }
+        finally { saving = false; }
+    }
+    private void Dismiss() { if (!saving) { visible = false; error = null; } }
+    private void HandleKey(KeyboardEventArgs args) { if (args.Key == "Escape") Dismiss(); }
+    private async Task Decide(Recommendation item, bool accept)
+    {
+        if (saving || preview) return;
+        saving = true;
+        error = null;
+        try
+        {
+            await Planner.DecideAsync(item, accept);
+            automatic = false;
+            suggestions = await Planner.GetSuggestionOptionsAsync(suggestionDay, DateTime.Now);
+            await OnScheduled.InvokeAsync(suggestionDay);
+        }
+        catch (InvalidOperationException ex) { error = ex.Message; }
+        catch (Exception ex) { Logger.LogWarning(ex, "Could not save suggestion decision."); error = "Could not update this suggestion. Please try again."; }
+        finally { saving = false; }
+    }
+    public async ValueTask DisposeAsync()
+    {
+        disposed = true;
+        await lifetime.CancelAsync();
+        if (timerTask is not null) await timerTask;
+        lifetime.Dispose();
+    }
+}
