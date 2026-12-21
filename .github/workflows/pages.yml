@@ -1,0 +1,62 @@
+name: Publish FreeTimePlanner to GitHub Pages
+
+on:
+  push:
+    branches: [master, main]
+    paths:
+      - 'cloud/**'
+      - 'src/FreeTimePlanner.Core/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+      - name: Install .NET 10
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Test cloud scheduling and recommendations
+        working-directory: cloud
+        run: dotnet test tests/FreeTimePlanner.Cloud.Tests/FreeTimePlanner.Cloud.Tests.csproj --configuration Release
+      - name: Publish browser app
+        working-directory: cloud
+        run: dotnet publish src/FreeTimePlanner.Client/FreeTimePlanner.Client.csproj --configuration Release --output "$RUNNER_TEMP/planner-publish"
+      - name: Configure Pages
+        id: pages
+        uses: actions/configure-pages@v5
+      - name: Set repository base path and fallback page
+        env:
+          PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path }}
+        run: python3 cloud/scripts/prepare_pages.py "$RUNNER_TEMP/planner-publish/wwwroot" --base-path "${PAGES_BASE_PATH}/"
+      - name: Upload website
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: ${{ runner.temp }}/planner-publish/wwwroot
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

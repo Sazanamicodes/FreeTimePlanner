@@ -1,0 +1,102 @@
+@inject GoalService GoalService
+@inject PlannerService Planner
+<section class="card goals-panel">
+    <div class="cardhead"><h2>Your goals</h2><button type="button" class="btn" @onclick="NewGoal">+ Add goal</button></div>
+    @if (error is not null) { <p class="feedback error" role="alert">@error</p> }
+    <fieldset disabled="@busy" class="workspace">
+    @foreach (var term in Enum.GetValues<GoalTerm>())
+    {
+        @if (goals.Any(x => x.Goal.Term == term)) { <h3>@(term == GoalTerm.ShortTerm ? "Short-term goals" : "Long-term goals")</h3> }
+        @foreach (var item in goals.Where(x => x.Goal.Term == term))
+        {
+            var goal = item.Goal;
+            <article class="goal-card" @key="goal.Id">
+                <div class="goal-heading"><strong>@goal.Title</strong></div>
+                @if (goal.Term == GoalTerm.ShortTerm && goal.WeeklyHours is { } hours) { <p class="notice">Weekly aim: @hours.ToString("0.#") hours &middot; @item.PlannedHours.ToString("0.#") hours planned this week</p> }
+                @if (!string.IsNullOrWhiteSpace(goal.Description)) { <p>@goal.Description</p> }
+                @if (goal.TargetDate is { } target) { <p class="notice">Target: @target.ToString("MMM d, yyyy")</p> }
+                @if (item.ActivityIds.Count > 0) { <p class="notice">Activities: @string.Join(", ", item.ActivityIds.Select(id => activities.FirstOrDefault(a => a.Id == id)?.Title ?? "Archived activity"))</p> }
+                <div class="actions"><button type="button" class="mini" @onclick="() => Edit(item)">Edit</button><button type="button" class="mini" @onclick="() => deleting = goal.Id">Delete</button></div>
+                @if (deleting == goal.Id) { <p class="notice">Delete this goal? Linked activities will remain.</p><button type="button" class="btn danger" @onclick="() => Run(() => GoalService.DeleteAsync(goal.Id))">Delete goal</button><button type="button" class="mini" @onclick="() => deleting = null">Cancel</button> }
+            </article>
+        }
+    }
+    @if (editing)
+    {
+        <div class="schedule-dialog-backdrop"><section class="schedule-dialog panel" role="dialog" aria-modal="true" aria-labelledby="goal-title">
+            <h2 id="goal-title">@(creatingActivity ? "Create activity for this goal" : string.IsNullOrEmpty(model.Id) ? "Add goal" : "Edit goal")</h2>
+            @if (error is not null) { <p class="feedback error" role="alert">@error</p> }
+            @if (creatingActivity)
+            {
+                <ActivityEditor Model="newActivity" Submit="SaveNewActivity" Cancel="CancelNewActivity" />
+                <p class="notice">The activity will also appear in your want-to-do list. Save the goal afterward to keep the link.</p>
+            }
+            else
+            {
+            <EditForm Model="model" OnValidSubmit="Save" FormName="goal"><DataAnnotationsValidator /><ValidationSummary />
+                <label>Goal<InputText @bind-Value="model.Title" placeholder="e.g. Build my first app" /></label>
+                <label>Term<InputSelect @bind-Value="model.Term"><option value="@GoalTerm.ShortTerm">Short term</option><option value="@GoalTerm.LongTerm">Long term</option></InputSelect></label>
+                @if (model.Term == GoalTerm.ShortTerm)
+                {
+                    <label>Hours you'd like to spend each week<InputNumber @bind-Value="model.WeeklyHours" min="0.5" max="168" step="0.5" required /></label>
+                    <p class="notice">Linked activities get a suggestion boost while you have hours left to plan this week (Monday&ndash;Sunday). Scheduled time counts toward your aim; it is not a completion tracker.</p>
+                }
+                <label>Description<InputTextArea @bind-Value="model.Description" /></label>
+                <label>Target date (optional)<InputDate @bind-Value="model.TargetDate" /></label>
+                <p class="notice"><strong>One bite at a time.</strong> You don’t have to tackle the whole goal at once. Break it into small, manageable activities — what’s one step you could take today?</p>
+                <div class="goal-heading"><p>Linked want-to-do activities</p><button type="button" class="btn secondary" @onclick="CreateActivity">+ Create activity</button></div>
+                @foreach (var activity in activities.Where(a => a.IsActive || selected.Contains(a.Id))) { <label class="prompt-toggle"><input type="checkbox" checked="@selected.Contains(activity.Id)" @onchange="e => Toggle(activity.Id, e.Value is true)" />@activity.Title</label> }
+                @if (activities.Count == 0) { <p class="notice">Create an activity here to link it to this goal.</p> }
+                <div class="actions"><button type="submit" class="primary">Save goal</button><button type="button" class="btn secondary" @onclick="CloseEditor">Cancel</button></div>
+            </EditForm>
+            }
+        </section></div>
+    }
+    </fieldset>
+</section>
+@code {
+    [Parameter] public EventCallback<bool> EditingChanged { get; set; }
+    [Parameter] public EventCallback ActivitiesChanged { get; set; }
+    private Activity newActivity = new();
+    private bool creatingActivity;
+    private void CreateActivity() { newActivity = new(); creatingActivity = true; error = null; }
+    private void CancelNewActivity() { creatingActivity = false; error = null; }
+    private Task SaveNewActivity() => Run(async () =>
+    {
+        await Planner.SaveActivityAsync(newActivity);
+        selected.Add(newActivity.Id);
+        creatingActivity = false;
+        await ActivitiesChanged.InvokeAsync();
+    });
+    private async Task CloseEditor() { creatingActivity = false; editing = false; await EditingChanged.InvokeAsync(false); }
+    private IReadOnlyList<GoalOverview> goals = [];
+    private IReadOnlyList<Activity> activities = [];
+    private PlannerGoal model = new();
+    private HashSet<string> selected = [];
+    private bool editing, busy;
+    private string? error, deleting;
+    private async Task NewGoal() { await ReloadActivities(); model = new() { WeeklyHours = 3 }; selected = []; editing = true; error = null; await EditingChanged.InvokeAsync(true); }
+    private async Task Edit(GoalOverview item)
+    {
+        await ReloadActivities();
+        var g = item.Goal;
+        model = new() { Id = g.Id, Title = g.Title, Description = g.Description, Term = g.Term, TargetDate = g.TargetDate, WeeklyHours = g.WeeklyHours ?? (g.Term == GoalTerm.ShortTerm ? 3 : null), Progress = g.Progress };
+        selected = item.ActivityIds.ToHashSet(); editing = true; error = null; await EditingChanged.InvokeAsync(true);
+    }
+    private async Task ReloadActivities()
+    {
+        activities = (await Planner.LoadAsync(DateTime.Today)).Activities;
+        goals = await GoalService.LoadAsync();
+    }
+    protected override async Task OnParametersSetAsync() { if (!editing && !busy) await Run(() => Task.CompletedTask); }
+    private void Toggle(string id, bool value) { if (value) selected.Add(id); else selected.Remove(id); }
+    private Task Save() => Run(async () => { await GoalService.SaveAsync(model, selected); await CloseEditor(); });
+    private async Task Run(Func<Task> action)
+    {
+        if (busy) return; busy = true; error = null;
+        try { await action(); await ReloadActivities(); deleting = null; }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.DataAnnotations.ValidationException) { error = ex.Message; }
+        catch (Exception) { error = "Could not save or load goals. Please try again."; }
+        finally { busy = false; }
+    }
+}

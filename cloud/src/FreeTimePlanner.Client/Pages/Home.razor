@@ -1,0 +1,42 @@
+@page "/"
+@inject CloudStore Store
+<PageTitle>FreeTime Planner</PageTitle>
+@if (Store.SignedIn)
+{
+    <div class="actions account-bar"><span class="notice">@Store.Email</span><button class="btn secondary" disabled="@busy" @onclick="SignOut">Sign out</button></div>
+    @if (message is not null) { <p class="feedback" role="status">@message</p> }
+    <PlannerPage />
+}
+else
+{
+    <section class="card panel account-panel">
+    <h1>Sign in to your planner</h1>
+    <p class="notice">Your calendar, activities and goals stay together across your devices.</p>
+    @if (message is not null) { <p class="feedback" role="status">@message</p> }
+    <EditForm Model="login" OnValidSubmit="SignIn" FormName="login">
+        <DataAnnotationsValidator /><ValidationSummary />
+        <fieldset disabled="@busy" class="workspace">
+        <label>Email<InputText type="email" @bind-Value="login.Email" autocomplete="email" /></label>
+        <label>Password<InputText type="password" @bind-Value="login.Password" autocomplete="current-password" /></label>
+        <div class="actions"><button type="submit" class="primary">Sign in</button><button type="button" class="btn secondary" @onclick="SignUp">Create account</button></div>
+        </fieldset>
+    </EditForm>
+    <p class="notice">Your Supabase dashboard login is separate from your planner account. Existing local SQLite data has not been imported.</p>
+    </section>
+}
+@code {
+    private LoginModel login = new();
+    private bool busy;
+    private string? message;
+    private Task SignIn() => Run(async () => { await Store.SignInAsync(login.Email.Trim(), login.Password); login.Password = ""; });
+    private Task SignUp() => Run(async () => {
+        System.ComponentModel.DataAnnotations.Validator.ValidateObject(login, new(login), true);
+        message = await Store.SignUpAsync(login.Email.Trim(), login.Password); login.Password = "";
+    });
+    private Task SignOut() => Run(Store.SignOutAsync);
+    private async Task Run(Func<Task> action) { if (busy) return; busy = true; message = null; try { await action(); } catch (Exception ex) { message = ex is InvalidOperationException or System.ComponentModel.DataAnnotations.ValidationException ? ex.Message : "Could not connect. Please try again."; } finally { busy = false; } }
+    private sealed class LoginModel {
+        [System.ComponentModel.DataAnnotations.Required, System.ComponentModel.DataAnnotations.EmailAddress] public string Email { get; set; } = "";
+        [System.ComponentModel.DataAnnotations.Required] public string Password { get; set; } = "";
+    }
+}

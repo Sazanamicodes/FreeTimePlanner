@@ -1,0 +1,14 @@
+<section class="panel">
+    <div class="section-title"><h2 id="schedule-heading">@(string.IsNullOrEmpty(Model.Id) ? "Add a schedule" : "Edit schedule")</h2><span class="badge">01</span></div>
+    <EditForm Model="Model" OnValidSubmit="Submit" FormName="schedule">
+        <DataAnnotationsValidator/><ValidationSummary/>
+        <label>What is planned?<InputText @bind-Value="Model.Title" placeholder="e.g. Team meeting" autofocus /></label>
+        <div class="form-grid"><label>Start date &amp; time<InputDate Type="InputDateType.DateTimeLocal" @bind-Value="Model.Start" /></label><label>End date &amp; time<InputDate Type="InputDateType.DateTimeLocal" @bind-Value="Model.End" /></label></div>
+        <label>Location (optional)<InputText @bind-Value="Model.Location" /></label><div class="actions"><button class="primary" type="submit">Save schedule</button><button type="button" @onclick="Cancel">Cancel</button></div>
+    </EditForm>
+</section>
+@code {
+    [Parameter, EditorRequired] public ScheduleEntry Model { get; set; } = new();
+    [Parameter] public EventCallback Submit { get; set; }
+    [Parameter] public EventCallback Cancel { get; set; }
+}

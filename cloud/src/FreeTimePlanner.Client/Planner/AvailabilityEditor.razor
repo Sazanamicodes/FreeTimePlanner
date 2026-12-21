@@ -1,0 +1,42 @@
+@using System.ComponentModel.DataAnnotations
+@using System.Globalization
+<section class="panel">
+    <h2 id="availability-heading">Edit free time range</h2>
+    <p class="notice">Set your available hours for @Date.ToString("dddd, MMMM d, yyyy"). This changes only this date. Other days and your scheduled events stay in place.</p>
+    <EditForm Model="range" OnValidSubmit="SaveRange" FormName="availability">
+        <DataAnnotationsValidator /><ValidationSummary />
+        <div class="form-grid"><label>Available from<InputDate Type="InputDateType.Time" @bind-Value="range.Start" step="60" required /></label><label>Available until<InputDate Type="InputDateType.Time" @bind-Value="range.End" step="60" required /></label></div>
+        <div class="actions"><button class="primary" type="submit">Save time range</button><button type="button" @onclick="Cancel">Cancel</button></div>
+    </EditForm>
+</section>
+@code {
+    [Parameter, EditorRequired] public AvailabilityRule Model { get; set; } = new();
+    [Parameter] public DateTime Date { get; set; } = DateTime.Today;
+    [Parameter] public EventCallback Submit { get; set; }
+    [Parameter] public EventCallback Cancel { get; set; }
+    private AvailabilityRule? previousModel;
+    private TimeRange range = new();
+    protected override void OnParametersSet()
+    {
+        if (ReferenceEquals(previousModel, Model)) return;
+        previousModel = Model;
+        range = new() { Start = TimeOnly.ParseExact(Model.StartTime, "HH:mm", CultureInfo.InvariantCulture), End = TimeOnly.ParseExact(Model.EndTime, "HH:mm", CultureInfo.InvariantCulture) };
+    }
+    private async Task SaveRange()
+    {
+        // Native time inputs may include seconds. Persist the database's canonical minute format.
+        Model.StartTime = range.Start!.Value.ToString("HH:mm", CultureInfo.InvariantCulture);
+        Model.EndTime = range.End!.Value.ToString("HH:mm", CultureInfo.InvariantCulture);
+        await Submit.InvokeAsync();
+    }
+    private sealed class TimeRange : IValidatableObject
+    {
+        [Required(ErrorMessage = "Choose a start time.")] public TimeOnly? Start { get; set; }
+        [Required(ErrorMessage = "Choose an end time.")] public TimeOnly? End { get; set; }
+        public IEnumerable<ValidationResult> Validate(ValidationContext context)
+        {
+            if (Start.HasValue && End.HasValue && End.Value <= Start.Value)
+                yield return new ValidationResult("End time must be after start time.", [nameof(End)]);
+        }
+    }
+}
