@@ -1,6 +1,11 @@
 // Keep Blazor's integrity checks on every request; retry failed downloads with a fresh URL.
 function plannerBootResource(type, name, defaultUri, integrity) {
-    if (type === "dotnetjs") return null;
+    if (type === "dotnetjs") {
+        const uri = new URL(defaultUri, document.baseURI);
+        const version = document.querySelector('meta[name="planner-build"]')?.content || "local";
+        uri.searchParams.set("planner-build", version);
+        return uri.href;
+    }
     return (async () => {
         for (let attempt = 0; attempt < 3; attempt++) {
             const uri = new URL(defaultUri, document.baseURI);

@@ -1,5 +1,7 @@
 """Prepare an already published Blazor site for GitHub Pages; no secrets or data import."""
 import argparse
+import hashlib
+import os
 import json
 import re
 import shutil
@@ -14,7 +16,7 @@ def prepare(site: Path, base_path: str) -> None:
     html, count = re.subn(r'<base\s+href="[^"]*"\s*/?>', f'<base href="{base_path}" />', html, count=1)
     if count != 1:
         raise ValueError("Published index.html must have a base element.")
-    for name in ("appsettings.json", "_framework/blazor.webassembly.js"):
+    for name in ("appsettings.json", "_framework/blazor.webassembly.js", "startup.js"):
         if not (site / name).is_file():
             raise ValueError(f"Missing published asset: {name}")
     config = json.loads((site / "appsettings.json").read_text(encoding="utf-8-sig"))
@@ -27,6 +29,15 @@ def prepare(site: Path, base_path: str) -> None:
     for file in site.rglob("*"):
         if file.is_file() and (file.suffix.lower() in forbidden or file.name == ".env"):
             raise ValueError(f"Private file cannot be published: {file.name}")
+    # dotnet.js embeds the resource manifest. Version its URL on every deployment,
+    # otherwise a cached manifest can request assemblies removed by a later release.
+    version = os.environ.get("GITHUB_SHA", "")
+    if not re.fullmatch(r"[a-f0-9]{7,64}", version):
+        version = hashlib.sha256((site / "_framework/dotnet.js").read_bytes()).hexdigest()[:16]
+    html = re.sub(r'\s*<meta name="planner-build" content="[^"]*"\s*/?>', "", html)
+    html = html.replace("</head>", f'<meta name="planner-build" content="{version}" />\n</head>')
+    html = re.sub(r'src="(_framework/blazor\.webassembly\.js|startup\.js)(?:\?[^"]*)?"',
+                  lambda match: f'src="{match.group(1)}?v={version}"', html)
     index.write_text(html, encoding="utf-8")
     for extension in (".br", ".gz"):
         index.with_name(index.name + extension).unlink(missing_ok=True)
