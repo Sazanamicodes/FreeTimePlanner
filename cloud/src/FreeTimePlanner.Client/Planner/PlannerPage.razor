@@ -11,16 +11,20 @@
     <main class="card">
         <div class="cardhead"><h2>📅 Weekly planner</h2><div class="calendar-actions"><button class="iconbtn" aria-label="Previous week" @onclick="() => SelectDay(day.AddDays(-7))">‹</button><span class="week-label">@Monday.ToString("MMM d") – @Monday.AddDays(6).ToString("MMM d, yyyy")</span><button class="iconbtn" aria-label="Next week" @onclick="() => SelectDay(day.AddDays(7))">›</button></div></div>
         <div class="weekday-strip">@for (var i = 0; i < 7; i++) { var date = Monday.AddDays(i); <button class="daybtn @(date == day ? "active" : "")" aria-pressed="@(date == day)" @onclick="() => SelectDay(date)"><span class="dayname">@date.ToString("ddd")</span><span class="num">@date.Day</span></button> }</div>
+        <div class="overall-availability">
+            <div><strong>Overall free time</strong><span class="caption">Mon–Fri @FormatRange(snapshot.WeeklyAvailability.WeekdayStart, snapshot.WeeklyAvailability.WeekdayEnd) · Sat–Sun @FormatRange(snapshot.WeeklyAvailability.WeekendStart, snapshot.WeeklyAvailability.WeekendEnd)</span></div>
+            <button type="button" class="btn secondary" @onclick="EditWeeklyAvailability">Edit overall hours</button>
+        </div>
         <section class="agenda"><div class="agenda-top"><strong>@day.ToString("dddd, MMMM d")</strong><span class="caption">@snapshot.Schedules.Count scheduled</span></div>
             @foreach (var row in Agenda)
             {
                 <div class="slot"><span class="time">@row.Start.ToString("HH:mm")</span>
                 @if (row.Entry is { } entry) { <div class="event calendar-event @(entry.Source == "Suggestion" ? "suggested" : "manual")"><button type="button" class="event-open" aria-label="@($"Edit {entry.Title}: date and time")" @onclick="() => EditSchedule(entry)"><span class="event-title">@entry.Title</span><span class="event-meta">@entry.Start.ToString("MMM d, HH:mm")–@entry.End.ToString("MMM d, HH:mm") · @entry.Source @entry.Location</span><span class="event-edit-hint">Click to change date or time</span></button><button type="button" class="mini event-delete" aria-label="@($"Delete {entry.Title}")" @onclick="() => Run(() => Planner.DeleteScheduleAsync(entry.Id))">Delete</button></div> }
-                else { <button type="button" class="free free-edit @(selectedActivityId is not null ? "drop-ready" : "")" aria-label="@(selectedActivityId is null ? "Edit free time range" : "Place selected activity in this free time")" @onclick="() => ClickFreeTime(row.Start, row.End)" @ondragover:preventDefault="true" @ondrop:preventDefault="true" @ondrop="() => DropActivity(row.Start, row.End)"><span>✧ Free time · @((row.End-row.Start).TotalMinutes) min<span class="free-edit-hint">@(selectedActivityId is null ? "Click to change the time range" : "Drop here or click to place the selected activity")</span></span><span>@row.Start.ToString("HH:mm")–@row.End.ToString("HH:mm")</span></button> }
+                else { <button type="button" class="free free-edit @(selectedActivityId is not null ? "drop-ready" : "")" aria-label="@(selectedActivityId is null ? "Edit this day's free time range" : "Place selected activity in this free time")" @onclick="() => ClickFreeTime(row.Start, row.End)" @ondragover:preventDefault="true" @ondrop:preventDefault="true" @ondrop="() => DropActivity(row.Start, row.End)"><span>✧ Free time · @((row.End-row.Start).TotalMinutes) min<span class="free-edit-hint">@(selectedActivityId is null ? "Click to change this day only" : "Drop here or click to place the selected activity")</span></span><span>@row.Start.ToString("HH:mm")–@row.End.ToString("HH:mm")</span></button> }
                 </div>
             }
             @if (!RemainingSlots.Any()) { <p class="caption">No remaining free time on this day.</p> }
-            <div class="availability-toolbar"><span class="caption">Availability: @(snapshot.Availability.Count == 0 ? "No available hours" : string.Join(", ", snapshot.Availability.Select(w => $"{w.Start:HH:mm}–{w.End:HH:mm}")))</span><button type="button" class="btn secondary" @onclick="EditAvailability">Edit free time range</button></div>
+            <div class="availability-toolbar"><span class="caption">Daily range: @(string.Join(", ", snapshot.Availability.Select(w => $"{w.Start:HH:mm}–{w.End:HH:mm}"))) · @(snapshot.HasDailyAvailabilityOverride ? "Daily override" : "Using overall hours")</span><div class="actions"><button type="button" class="btn secondary" @onclick="EditAvailability">Edit this day</button>@if (snapshot.HasDailyAvailabilityOverride) { <button type="button" class="btn secondary" @onclick="ResetDailyAvailability">Use overall hours</button> }</div></div>
         </section>
     </main>
     <aside class="sidebar">
@@ -31,7 +35,7 @@
         </section>
         <section class="card sidecard suggestcard"><div class="sidetop"><h2>✨ Smart suggestions</h2></div><p>Preview activities that fit your free time. An activity enters your calendar only when you add it to the selected day.</p><button class="btn full" @onclick="FindSuggestions">Find something to do →</button>
             <p class="notice">Automatic suggestions work while this page is open. Background phone notifications are not connected in this cloud version yet.</p>
-            <FreeTimePrompt @ref="prompt" Paused="@(goalEditing || busy || showSchedule || showActivity || showAvailability || selectedActivityId is not null)" OnScheduled="SelectDay" />
+            <FreeTimePrompt @ref="prompt" Paused="@(goalEditing || busy || showSchedule || showActivity || showAvailability || showWeeklyAvailability || selectedActivityId is not null)" OnScheduled="SelectDay" />
             <p class="notice">Find suggestions here any time, including after closing a popup.</p>
         </section>
     </aside>
@@ -54,6 +58,13 @@
         </div>
     </div>
 }
+@if (showWeeklyAvailability)
+{
+    <div class="schedule-dialog-backdrop"><div class="schedule-dialog" role="dialog" aria-modal="true" aria-labelledby="weekly-availability-heading">
+        @if (error is not null) { <div class="feedback error" role="alert">@error</div> }
+        <WeeklyAvailabilityEditor @key="weeklyAvailability" Model="weeklyAvailability" Submit="SaveWeeklyAvailability" Cancel="() => showWeeklyAvailability = false" />
+    </div></div>
+}
 @if (showActivity) { <div class="editor"><ActivityEditor Model="activityModel" Submit="SaveActivity" Cancel="() => showActivity = false" /></div> }
 </fieldset>
 @code {
@@ -67,7 +78,8 @@
     private ScheduleEntry schedule = new();
     private Activity activityModel = new();
     private bool goalEditing;
-    private bool showSchedule, showActivity, showAvailability, busy;
+    private bool showSchedule, showActivity, showAvailability, showWeeklyAvailability, busy;
+    private WeeklyAvailability weeklyAvailability = new();
     private FreeTimePrompt? prompt;
     private AvailabilityRule availability = new();
     private string? message, error, selectedActivityId;
@@ -108,7 +120,7 @@
         if (prompt is not null) await prompt.ShowSuggestionsAsync(day);
     }
     private void CloseScheduleOnEscape(KeyboardEventArgs args) { if (args.Key == "Escape") showSchedule = false; }
-    private async Task SelectDay(DateTime date) { selectedActivityId = null; day = date.Date; showSchedule = showActivity = showAvailability = false; await Refresh(); }
+    private async Task SelectDay(DateTime date) { selectedActivityId = null; day = date.Date; showSchedule = showActivity = showAvailability = showWeeklyAvailability = false; await Refresh(); }
     private void SelectActivity(string id) { if (!busy) { selectedActivityId = id; error = null; } }
     private void EndDrag() => selectedActivityId = null;
     private Task ClickFreeTime(DateTime start, DateTime end)
@@ -142,6 +154,17 @@
         error = null;
         showAvailability = true;
     }
+    private static string FormatRange(TimeOnly? start, TimeOnly? end) => $"{start:HH:mm}–{end:HH:mm}";
+    private void EditWeeklyAvailability()
+    {
+        var current = snapshot.WeeklyAvailability;
+        weeklyAvailability = new() { WeekdayStart = current.WeekdayStart, WeekdayEnd = current.WeekdayEnd,
+            WeekendStart = current.WeekendStart, WeekendEnd = current.WeekendEnd };
+        error = null;
+        showWeeklyAvailability = true;
+    }
+    private Task SaveWeeklyAvailability() => Run(async () => { await Planner.SaveWeeklyAvailabilityAsync(weeklyAvailability); showWeeklyAvailability = false; }, successMessage: "Overall hours saved. Existing daily overrides are kept.");
+    private Task ResetDailyAvailability() => Run(() => Planner.ResetDailyAvailabilityAsync(day), successMessage: "This day now uses your overall hours.");
     private Task SaveAvailability() => Run(async () => { await Planner.SaveAvailabilityAsync(day, availability); showAvailability = false; }, successMessage: "Availability saved for this date only. Other dates are unchanged.");
     private void NewSchedule() { schedule = new() { Start = day.AddHours(9), End = day.AddHours(10) }; showSchedule = true; }
     private void NewActivity() { activityModel = new(); showActivity = true; }

@@ -7,7 +7,7 @@ This .NET 10 Blazor WebAssembly edition reuses the original planner UI and Core 
 - Email/password account creation, sign in and sign out through Supabase Auth.
 - Weekly calendar, date/time editing and deletion of scheduled events.
 - Activity CRUD, repeatable/one-time activities, drag placement and tap-to-place for touch devices. Adding an activity never schedules it automatically.
-- Date-specific availability editing and dynamic remaining free time for today. Past/future dates retain their own full availability.
+- Overall weekly hours for weekdays/weekends, date-specific overrides and dynamic remaining free time for today. Daily overrides take priority and can be reset to overall hours. Past/future dates retain their own full availability.
 - Goals, linked activity creation, short-term weekly hours and the original weighted popup policy. No progress percentage UI.
 - Manual suggestions and automatic in-page popups, accept, skip today and maybe-later priority increases.
 - Supabase persistence for activities, schedules, availability, decisions and goals. Acceptance writes a schedule and its decision in one transactional REST batch. Goal links are embedded in the goal record, so links and goal save together.
@@ -24,7 +24,7 @@ Sessions are in memory: reloading currently requires signing in again. Existing 
 
 The client builds with zero errors using .NET SDK 10.0.403 and the scratch-only in-process WebAssembly task override in work/inprocess-wasm.targets. Ordinary builds in this agent environment still fail with MSB4216 when launching an external task host; the workaround is not shipped in the project. A package-audit warning remains because the environment cannot access the audit cache/feed.
 
-All 12 cloud adapter unit tests passed. Tests cover activity/schedule separation, date independence, scheduling conflicts, date moves, atomic acceptance requests, skip behavior, one-time acceptance, priority caps, weekly goal weights, future suggestion boundaries, stale availability and archiving. They use an in-memory JSON record adapter, not a live database.
+All 21 cloud adapter unit tests passed. Tests cover activity/schedule separation, date independence, scheduling conflicts, date moves, atomic acceptance requests, skip behavior, one-time acceptance, priority caps, weekly goal weights, future suggestion boundaries, stale availability and archiving. They use an in-memory JSON record adapter, not a live database.
 
 The development server responded HTTP 200, and the updated account screen was verified in the browser. Authenticated calendar/goal workflows still need a browser check after the owner signs in. An anonymous table read returned HTTP 401; authenticated isolation between two accounts remains unverified.
 
@@ -44,4 +44,10 @@ In GitHub repository Settings > Pages, choose **GitHub Actions** as the source b
 
 Supabase Authentication > URL Configuration: set Site URL to the public URL above and allow that URL for email confirmation redirects. Existing confirmed users can sign in directly. This hosting does not need your PC to stay running.
 
-Release publish and all 12 cloud adapter tests passed locally. The prepared artifact passed local HTTP checks for its repository base path, fallback page, CSS, configuration, Blazor loader and WebAssembly MIME type. A final browser automation check was unavailable. Simultaneous cross-device edits still need database-level conflict protection; background push notifications are not connected.
+The Blazor Release build and all 21 cloud adapter tests passed locally. The prepared artifact passed local HTTP checks for its repository base path, fallback page, CSS, configuration, Blazor loader and WebAssembly MIME type. A final browser automation check was unavailable. Simultaneous cross-device edits still need database-level conflict protection; background push notifications are not connected.
+
+### Overall and daily availability
+
+Use **Edit overall hours** above the selected day's agenda to set Monday–Friday and Saturday–Sunday ranges. Initial defaults are 18:00–23:00 on weekdays and 09:00–23:00 on weekends. **Edit this day**, or clicking a green free-time block, saves an override for that date only. **Use overall hours** removes the selected date's override. Changing the defaults preserves existing overrides and scheduled events. Suggestions and activity placement use the same effective range.
+
+Weekly groups and daily overrides use separate IDs in the existing `availability` record kind. Both weekly groups are saved in one transaction. Existing date-only records remain readable; no SQL migration is required.

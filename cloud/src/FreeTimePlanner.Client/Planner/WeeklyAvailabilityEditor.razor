@@ -1,0 +1,24 @@
+<section class="panel">
+    <h2 id="weekly-availability-heading">Overall free time</h2>
+    <p class="notice">Set the hours you usually have free each week. A daily range takes priority when you change an individual date.</p>
+    <EditForm Model="Model" OnValidSubmit="Submit" FormName="weekly-availability">
+        <DataAnnotationsValidator /><ValidationSummary />
+        <h3>Weekdays · Monday–Friday</h3>
+        <div class="form-grid">
+            <label>Weekdays from<InputDate Type="InputDateType.Time" @bind-Value="Model.WeekdayStart" step="60" required /></label>
+            <label>Weekdays until<InputDate Type="InputDateType.Time" @bind-Value="Model.WeekdayEnd" step="60" required /></label>
+        </div>
+        <h3>Weekends · Saturday–Sunday</h3>
+        <div class="form-grid">
+            <label>Weekends from<InputDate Type="InputDateType.Time" @bind-Value="Model.WeekendStart" step="60" required /></label>
+            <label>Weekends until<InputDate Type="InputDateType.Time" @bind-Value="Model.WeekendEnd" step="60" required /></label>
+        </div>
+        <p class="notice">Changes apply to dates using overall hours. Your daily overrides and scheduled events stay in place.</p>
+        <div class="actions"><button type="submit" class="primary">Save overall hours</button><button type="button" @onclick="Cancel">Cancel</button></div>
+    </EditForm>
+</section>
+@code {
+    [Parameter, EditorRequired] public WeeklyAvailability Model { get; set; } = new();
+    [Parameter] public EventCallback Submit { get; set; }
+    [Parameter] public EventCallback Cancel { get; set; }
+}

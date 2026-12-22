@@ -8,6 +8,8 @@ public sealed record PlannerSnapshot(IReadOnlyList<ScheduleEntry> Schedules, IRe
 {
     public IReadOnlyList<TimeSlot> Availability { get; init; } = [];
     public IReadOnlyList<Activity> EligibleActivities { get; init; } = [];
+    public WeeklyAvailability WeeklyAvailability { get; init; } = new();
+    public bool HasDailyAvailabilityOverride { get; init; }
 }
 
 // Browser-side orchestration; scheduling and ranking remain in the shared Core project.
@@ -24,15 +26,26 @@ public sealed class PlannerService(ICloudRecords store, GoalService goals)
         await Task.WhenAll(schedules, activities, decisions);
         return new(await schedules, await activities, await decisions);
     }
-    private async Task<IReadOnlyList<TimeSlot>> WindowsAsync(DateTime day)
+    private sealed record AvailabilityState(IReadOnlyList<TimeSlot> Windows, WeeklyAvailability Weekly, bool IsDailyOverride);
+    private async Task<AvailabilityState> ReadAvailabilityAsync(DateTime day)
     {
         var rules = await store.LoadAsync<CloudAvailability>("availability");
-        var rule = rules.FirstOrDefault(r => r.Day.Date == day.Date);
-        var from = rule?.StartTime ?? "09:00";
-        var until = rule?.EndTime ?? "23:00";
-        return [new(day.Date.Add(TimeOnly.ParseExact(from, "HH:mm", CultureInfo.InvariantCulture).ToTimeSpan()),
-            day.Date.Add(TimeOnly.ParseExact(until, "HH:mm", CultureInfo.InvariantCulture).ToTimeSpan()))];
+        var weekday = rules.SingleOrDefault(r => r.Group == "weekdays");
+        var weekend = rules.SingleOrDefault(r => r.Group == "weekends");
+        // Nullable Day/Group keeps existing date-only records compatible with weekly records.
+        var weekly = new WeeklyAvailability
+        {
+            WeekdayStart = ParseTime(weekday?.StartTime ?? "18:00"), WeekdayEnd = ParseTime(weekday?.EndTime ?? "23:00"),
+            WeekendStart = ParseTime(weekend?.StartTime ?? "09:00"), WeekendEnd = ParseTime(weekend?.EndTime ?? "23:00")
+        };
+        var daily = rules.SingleOrDefault(r => r.Group is null && r.Day?.Date == day.Date);
+        var window = daily is null ? weekly.WindowForDate(day) : new TimeSlot(
+            day.Date.Add(ParseTime(daily.StartTime).ToTimeSpan()), day.Date.Add(ParseTime(daily.EndTime).ToTimeSpan()));
+        return new([window], weekly, daily is not null);
     }
+    private async Task<IReadOnlyList<TimeSlot>> WindowsAsync(DateTime day) => (await ReadAvailabilityAsync(day)).Windows;
+    private static TimeOnly ParseTime(string time) => TimeOnly.ParseExact(time, "HH:mm", CultureInfo.InvariantCulture);
+    private static string FormatTime(TimeOnly? time) => time!.Value.ToString("HH:mm", CultureInfo.InvariantCulture);
     public async Task<PlannerSnapshot> LoadAsync(DateTime day)
     {
         day = day.Date;
@@ -43,10 +56,12 @@ public sealed class PlannerService(ICloudRecords store, GoalService goals)
             (d.Start.Date == day && d.Kind is DecisionKind.Accepted or DecisionKind.Rejected) ||
             (d.Kind == DecisionKind.Accepted && activities.Any(a => a.Id == d.ActivityId && a.ActivityType == "OneTime")))
             .Select(d => d.ActivityId).ToHashSet();
-        var windows = await WindowsAsync(day);
+        var availability = await ReadAvailabilityAsync(day);
+        var windows = availability.Windows;
         var free = windows.SelectMany(w => PlanningEngine.FindFreeTime(w.Start, w.End, schedules)).ToList();
         return new(schedules, activities, free, PlanningEngine.Recommend(free, activities, excluded))
-        { Availability = windows, EligibleActivities = activities.Where(a => !excluded.Contains(a.Id)).ToList() };
+        { Availability = windows, EligibleActivities = activities.Where(a => !excluded.Contains(a.Id)).ToList(),
+            WeeklyAvailability = availability.Weekly, HasDailyAvailabilityOverride = availability.IsDailyOverride };
     }
     public async Task<IReadOnlyList<Recommendation>> GetSuggestionOptionsAsync(DateTime day, DateTime now)
     {
@@ -134,6 +149,17 @@ public sealed class PlannerService(ICloudRecords store, GoalService goals)
         await store.SaveAsync("availability", day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             new CloudAvailability(day.Date, rule.StartTime, rule.EndTime));
     });
+    public Task SaveWeeklyAvailabilityAsync(WeeklyAvailability weekly) => MutateAsync(async () =>
+    {
+        Validator.ValidateObject(weekly, new ValidationContext(weekly), true);
+        // Both groups update in one transaction and never overwrite date-specific record IDs.
+        await store.SaveBatchAsync([
+            new("availability", "weekly-weekdays", new CloudAvailability(null, FormatTime(weekly.WeekdayStart), FormatTime(weekly.WeekdayEnd), "weekdays")),
+            new("availability", "weekly-weekends", new CloudAvailability(null, FormatTime(weekly.WeekendStart), FormatTime(weekly.WeekendEnd), "weekends"))
+        ]);
+    });
+    public Task ResetDailyAvailabilityAsync(DateTime day) => MutateAsync(() =>
+        store.DeleteAsync("availability", day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)));
     private static void ValidateTitle(object model, string title)
     {
         Validator.ValidateObject(model, new ValidationContext(model), true);
@@ -145,4 +171,4 @@ public sealed class PlannerService(ICloudRecords store, GoalService goals)
         try { await action(); } finally { writes.Release(); }
     }
 }
-public sealed record CloudAvailability(DateTime Day, string StartTime, string EndTime);
+public sealed record CloudAvailability(DateTime? Day, string StartTime, string EndTime, string? Group = null);

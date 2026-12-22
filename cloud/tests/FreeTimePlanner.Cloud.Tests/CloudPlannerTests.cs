@@ -20,8 +20,8 @@ public sealed class CloudPlannerTests
     {
         await Planner.SaveAvailabilityAsync(Day, new() { DayOfWeek = 2, StartTime = "18:00", EndTime = "22:00" });
         Assert.Equal(Day.AddHours(18), (await Planner.LoadAsync(Day)).Availability[0].Start);
-        Assert.Equal(Day.AddDays(1).AddHours(9), (await Planner.LoadAsync(Day.AddDays(1))).Availability[0].Start);
-        Assert.Equal(Day.AddDays(-1).AddHours(9), (await Planner.LoadAsync(Day.AddDays(-1))).Availability[0].Start);
+        Assert.Equal(Day.AddDays(1).AddHours(18), (await Planner.LoadAsync(Day.AddDays(1))).Availability[0].Start);
+        Assert.Equal(Day.AddDays(-1).AddHours(18), (await Planner.LoadAsync(Day.AddDays(-1))).Availability[0].Start);
     }
     [Fact] public async Task ScheduleConflictsAreRejectedAndTouchingEventsAllowed()
     {
@@ -89,7 +89,7 @@ public sealed class CloudPlannerTests
         var now = Day.AddHours(20).AddSeconds(12);
         Assert.All(await Planner.GetSuggestionOptionsAsync(Day, now), r => Assert.True(r.Start >= now));
         Assert.Empty(await Planner.GetSuggestionOptionsAsync(Day.AddDays(-1), now));
-        Assert.Equal(Day.AddDays(1).AddHours(9), (await Planner.LoadAsync(Day.AddDays(1))).FreeTime[0].Start);
+        Assert.Equal(Day.AddDays(1).AddHours(18), (await Planner.LoadAsync(Day.AddDays(1))).FreeTime[0].Start);
     }
     [Fact] public async Task StaleSuggestionCannotFitChangedAvailability()
     {
