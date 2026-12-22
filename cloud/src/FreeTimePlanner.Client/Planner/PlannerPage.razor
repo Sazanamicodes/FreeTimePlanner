@@ -65,7 +65,15 @@
         <WeeklyAvailabilityEditor @key="weeklyAvailability" Model="weeklyAvailability" Submit="SaveWeeklyAvailability" Cancel="() => showWeeklyAvailability = false" />
     </div></div>
 }
-@if (showActivity) { <div class="editor"><ActivityEditor Model="activityModel" Submit="SaveActivity" Cancel="() => showActivity = false" /></div> }
+@if (showActivity)
+{
+    <div class="schedule-dialog-backdrop">
+        <div class="schedule-dialog" role="dialog" aria-modal="true" aria-labelledby="activity-heading" @onkeydown="CloseActivityOnEscape">
+            @if (error is not null) { <div class="feedback error" role="alert">@error</div> }
+            <ActivityEditor @key="activityModel" Model="activityModel" Submit="SaveActivity" Cancel="() => showActivity = false" />
+        </div>
+    </div>
+}
 </fieldset>
 @code {
     private DateTime day = DateTime.Today;
@@ -119,6 +127,7 @@
     {
         if (prompt is not null) await prompt.ShowSuggestionsAsync(day);
     }
+    private void CloseActivityOnEscape(KeyboardEventArgs args) { if (args.Key == "Escape") showActivity = false; }
     private void CloseScheduleOnEscape(KeyboardEventArgs args) { if (args.Key == "Escape") showSchedule = false; }
     private async Task SelectDay(DateTime date) { selectedActivityId = null; day = date.Date; showSchedule = showActivity = showAvailability = showWeeklyAvailability = false; await Refresh(); }
     private void SelectActivity(string id) { if (!busy) { selectedActivityId = id; error = null; } }
