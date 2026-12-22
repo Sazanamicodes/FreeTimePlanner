@@ -1,0 +1,92 @@
+@inherits InputBase<TimeOnly?>
+@using System.Globalization
+@using System.Diagnostics.CodeAnalysis
+@inject IJSRuntime JS
+<div class="time-picker-field">
+    <span class="time-picker-label">@Label</span>
+    <button @ref="trigger" type="button" class="time-picker-trigger @CssClass" aria-label="@($"{Context} {Label}: {FormattedValue}".Trim())" aria-haspopup="dialog" aria-expanded="@(open ? "true" : "false")" @onclick="Open">
+        <span>@FormattedValue</span><span class="time-picker-chevron" aria-hidden="true">⌄</span>
+    </button>
+    @if (open)
+    {
+        <div class="time-picker-backdrop" @onclick="Cancel">
+            <section @ref="popup" class="time-picker-popup" role="dialog" aria-modal="true" aria-labelledby="@headingId" tabindex="-1" @onclick:stopPropagation="true" @onkeydown="HandleKey">
+                <h3 id="@headingId">Choose time</h3>
+                <p class="time-picker-context">@Context @Label · 24-hour time</p>
+                <div class="time-picker-columns">
+                    <div><span class="time-picker-column-label">Hour</span><div class="time-picker-scroll" role="group" aria-label="Hour">
+                        @for (var hour = 0; hour < 24; hour++)
+                        {
+                            var value = hour;
+                            <button type="button" class="time-picker-option @(draftHour == value ? "selected" : "")" aria-pressed="@(draftHour == value ? "true" : "false")" tabindex="@(draftHour == value ? 0 : -1)" data-time-column="hour" @onclick="() => draftHour = value" @onkeydown="HourKey">@value.ToString("00")</button>
+                        }
+                    </div></div>
+                    <span class="time-picker-colon" aria-hidden="true">:</span>
+                    <div><span class="time-picker-column-label">Minute</span><div class="time-picker-scroll" role="group" aria-label="Minute">
+                        @for (var minute = 0; minute < 60; minute++)
+                        {
+                            var value = minute;
+                            <button type="button" class="time-picker-option @(draftMinute == value ? "selected" : "")" aria-pressed="@(draftMinute == value ? "true" : "false")" tabindex="@(draftMinute == value ? 0 : -1)" data-time-column="minute" @onclick="() => draftMinute = value" @onkeydown="MinuteKey">@value.ToString("00")</button>
+                        }
+                    </div></div>
+                </div>
+                <div class="time-picker-footer"><button type="button" class="time-picker-cancel" @onclick="Cancel">Cancel</button><button type="button" class="time-picker-done" @onclick="Apply">Set @draftHour.ToString("00"):@draftMinute.ToString("00")</button></div>
+            </section>
+        </div>
+    }
+</div>
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = "Time";
+    [Parameter] public string Context { get; set; } = "";
+    private readonly string headingId = "time-picker-" + Guid.NewGuid().ToString("N");
+    private ElementReference trigger, popup;
+    private IJSObjectReference? module;
+    private bool open, disposed;
+    private string? focusColumn;
+    private int draftHour, draftMinute;
+    private string FormattedValue => CurrentValue?.ToString("HH:mm", CultureInfo.InvariantCulture) ?? "Select time";
+    private void Open()
+    {
+        var value = CurrentValue ?? new TimeOnly(18, 0);
+        draftHour = value.Hour; draftMinute = value.Minute;
+        open = true; focusColumn = "both";
+    }
+    private async Task Apply() { CurrentValue = new TimeOnly(draftHour, draftMinute); await Cancel(); }
+    private async Task Cancel() { open = false; focusColumn = null; await trigger.FocusAsync(preventScroll: true); }
+    private Task HandleKey(KeyboardEventArgs args) => args.Key == "Escape" ? Cancel() : Task.CompletedTask;
+    private void HourKey(KeyboardEventArgs args) => ChangeColumn(args.Key, true);
+    private void MinuteKey(KeyboardEventArgs args) => ChangeColumn(args.Key, false);
+    private void ChangeColumn(string key, bool hour)
+    {
+        var current = hour ? draftHour : draftMinute;
+        var count = hour ? 24 : 60;
+        var next = key switch { "ArrowUp" => (current + count - 1) % count, "ArrowDown" => (current + 1) % count, "Home" => 0, "End" => count - 1, _ => current };
+        if (next == current) return;
+        if (hour) draftHour = next; else draftMinute = next;
+        focusColumn = hour ? "hour" : "minute";
+    }
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (disposed || !open || focusColumn is null) return;
+        var column = focusColumn; focusColumn = null;
+        try
+        {
+            module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./time-picker.js?v=1");
+            if (disposed || !open) return;
+            await module.InvokeVoidAsync("focusPicker", popup, column);
+        }
+        catch (JSException) { if (!disposed && open) await popup.FocusAsync(preventScroll: true); }
+    }
+    protected override bool TryParseValueFromString(string? value, out TimeOnly? result, [NotNullWhen(false)] out string? validationErrorMessage)
+    {
+        if (TimeOnly.TryParseExact(value, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var time))
+        { result = time; validationErrorMessage = null; return true; }
+        result = null; validationErrorMessage = "Choose a valid time."; return false;
+    }
+    protected override void Dispose(bool disposing)
+    {
+        disposed = true;
+        if (disposing && module is not null) _ = module.DisposeAsync();
+        base.Dispose(disposing);
+    }
+}

@@ -5,7 +5,7 @@
     <p class="notice">Set your available hours for @Date.ToString("dddd, MMMM d, yyyy"). This overrides your overall hours for this date only. Other days keep their own hours.</p>
     <EditForm Model="range" OnValidSubmit="SaveRange" FormName="availability">
         <DataAnnotationsValidator /><ValidationSummary />
-        <div class="form-grid"><label>Available from<InputDate Type="InputDateType.Time" @bind-Value="range.Start" step="60" required /></label><label>Available until<InputDate Type="InputDateType.Time" @bind-Value="range.End" step="60" required /></label></div>
+        <div class="form-grid time-range-fields"><TimePicker Label="From" Context="This day" @bind-Value="range.Start" /><TimePicker Label="Until" Context="This day" @bind-Value="range.End" /></div>
         <div class="actions"><button class="primary" type="submit">Save this day</button><button type="button" @onclick="Cancel">Cancel</button></div>
     </EditForm>
 </section>

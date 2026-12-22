@@ -51,3 +51,7 @@ The Blazor Release build and all 21 cloud adapter tests passed locally. The prep
 Use **Edit overall hours** above the selected day's agenda to set Monday–Friday and Saturday–Sunday ranges. Initial defaults are 18:00–23:00 on weekdays and 09:00–23:00 on weekends. **Edit this day**, or clicking a green free-time block, saves an override for that date only. **Use overall hours** removes the selected date's override. Changing the defaults preserves existing overrides and scheduled events. Suggestions and activity placement use the same effective range.
 
 Weekly groups and daily overrides use separate IDs in the existing `availability` record kind. Both weekly groups are saved in one transaction. Existing date-only records remain readable; no SQL migration is required.
+
+### Time selection
+
+Overall hours and daily overrides use large From/Until buttons. Tap a time to open separate hour and minute columns, then choose Set. Cancel or Escape discards that picker draft. Save the surrounding form afterward to persist the range. Arrow keys, Home/End and Tab navigation are supported.

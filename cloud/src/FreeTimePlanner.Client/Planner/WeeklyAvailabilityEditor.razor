@@ -4,14 +4,14 @@
     <EditForm Model="Model" OnValidSubmit="Submit" FormName="weekly-availability">
         <DataAnnotationsValidator /><ValidationSummary />
         <h3>Weekdays · Monday–Friday</h3>
-        <div class="form-grid">
-            <label>Weekdays from<InputDate Type="InputDateType.Time" @bind-Value="Model.WeekdayStart" step="60" required /></label>
-            <label>Weekdays until<InputDate Type="InputDateType.Time" @bind-Value="Model.WeekdayEnd" step="60" required /></label>
+        <div class="form-grid time-range-fields">
+            <TimePicker Label="From" Context="Weekdays" @bind-Value="Model.WeekdayStart" />
+            <TimePicker Label="Until" Context="Weekdays" @bind-Value="Model.WeekdayEnd" />
         </div>
         <h3>Weekends · Saturday–Sunday</h3>
-        <div class="form-grid">
-            <label>Weekends from<InputDate Type="InputDateType.Time" @bind-Value="Model.WeekendStart" step="60" required /></label>
-            <label>Weekends until<InputDate Type="InputDateType.Time" @bind-Value="Model.WeekendEnd" step="60" required /></label>
+        <div class="form-grid time-range-fields">
+            <TimePicker Label="From" Context="Weekends" @bind-Value="Model.WeekendStart" />
+            <TimePicker Label="Until" Context="Weekends" @bind-Value="Model.WeekendEnd" />
         </div>
         <p class="notice">Changes apply to dates using overall hours. Your daily overrides and scheduled events stay in place.</p>
         <div class="actions"><button type="submit" class="primary">Save overall hours</button><button type="button" @onclick="Cancel">Cancel</button></div>
