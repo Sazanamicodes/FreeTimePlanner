@@ -61,3 +61,7 @@ Overall hours and daily overrides use large From/Until buttons. Tap a time to op
 Place in calendar / dragging is an explicit choice and may reuse an activity at another available time. Prior accept/skip decisions do not block manual placement; duration, availability, active-activity and conflict checks still apply. A schedule and its acceptance record are saved together.
 
 Automatic/manual suggestion cards exclude skipped activities for that day, one-time activities with an existing linked calendar entry, and repeatable activities already scheduled on that day. Eligibility follows current calendar entries, so deleting or moving an event does not leave a stale accepted decision blocking its old date. Historical decision records remain available without requiring a database migration.
+
+### Suggestion dialog after calendar changes
+
+Accepting an activity closes the suggestion dialog and returns to the calendar. Skipping the last suggestion also closes it. Successful edits/placements and dismissals defer automatic popups for five minutes; Find something to do remains available immediately. Automatic requests that started before an editor opened are discarded, so a stale response cannot interrupt the user afterward.

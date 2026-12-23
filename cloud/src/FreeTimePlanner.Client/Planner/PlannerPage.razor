@@ -184,6 +184,7 @@
     private async Task Run(Func<Task> action, bool notify = true, string successMessage = "Planner updated and saved.")
     {
         if (busy) return;
+        if (notify) prompt?.DeferAutomaticPrompts();
         busy = true; error = message = null;
         try { await action(); snapshot = await Planner.LoadAsync(day); currentTime = DateTime.Now; if (notify) message = successMessage; }
         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.DataAnnotations.ValidationException) { error = ex.Message; }

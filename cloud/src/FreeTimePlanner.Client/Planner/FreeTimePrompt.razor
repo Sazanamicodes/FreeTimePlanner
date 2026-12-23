@@ -23,8 +23,8 @@
                 <RecommendationCard @key="item.ActivityId" Model="item" AcceptLabel="@AcceptLabel" Disabled="@(saving || preview)" Accept="() => Decide(item, true)" Reject="() => Decide(item, false)" />
             }
             @if (suggestions.Count == 0) { <p class="notice">No activities fit the remaining free time. Add an activity or change your available hours.</p> }
-            <p class="notice">Maybe later raises the displayed activities' priority by 1 (up to 5). Close leaves priority unchanged. Skip today hides an activity for this day.</p>
-            <div class="actions"><button type="button" class="btn secondary" disabled="@saving" autofocus @onclick="MaybeLater">@(preview ? "Close preview" : "Maybe later")</button></div>
+            @if (suggestions.Count > 0) { <p class="notice">Maybe later raises the displayed activities' priority by 1 (up to 5). Close leaves priority unchanged. Skip today hides an activity for this day.</p> }
+            <div class="actions"><button type="button" class="btn secondary" disabled="@saving" autofocus @onclick="MaybeLater">@(preview ? "Close preview" : suggestions.Count == 0 ? "Close" : "Maybe later")</button></div>
         </section>
     </div>
 }
@@ -36,9 +36,22 @@
     private bool enabled = true, visible, preview, automatic, saving, loading, disposed;
     private bool openingCheckPending = true;
     private DateTime suggestionDay;
+    private DateTime automaticNotBefore;
+    private int automaticRequestVersion;
     private IReadOnlyList<Recommendation> suggestions = [];
     private string? error;
     private string AcceptLabel => suggestionDay == DateTime.Today ? "Add to today" : "Add to selected day";
+    protected override void OnParametersSet()
+    {
+        // A popup request started before editing must not appear after that edit finishes.
+        if (Paused) automaticRequestVersion++;
+    }
+    public void DeferAutomaticPrompts()
+    {
+        openingCheckPending = false;
+        automaticRequestVersion++;
+        automaticNotBefore = DateTime.UtcNow.AddMinutes(5);
+    }
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         // Only runs after the interactive connection is established, never during prerendering.
@@ -52,13 +65,14 @@
     }
     private async Task TryShowAutomaticAsync()
     {
-        if (!enabled || Paused || visible || loading || disposed) return;
+        if (!enabled || Paused || visible || loading || disposed || DateTime.UtcNow < automaticNotBefore) return;
         loading = true;
+        var requestVersion = automaticRequestVersion;
         try
         {
             var now = DateTime.Now;
             var candidate = await Planner.GetFreeTimePromptAsync(now);
-            if (candidate is null || !enabled || Paused || visible || disposed) return;
+            if (candidate is null || !enabled || Paused || visible || disposed || requestVersion != automaticRequestVersion || DateTime.UtcNow < automaticNotBefore) return;
             suggestionDay = now.Date;
             suggestions = [candidate];
             preview = false;
@@ -119,18 +133,19 @@
     private async Task MaybeLater()
     {
         if (saving) return;
-        if (preview) { Dismiss(); return; }
+        if (preview || suggestions.Count == 0) { Dismiss(); return; }
         saving = true;
         try
         {
             await Planner.BoostPrioritiesAsync(suggestions.Select(x => x.ActivityId));
             visible = false;
+            DeferAutomaticPrompts();
             await OnScheduled.InvokeAsync(suggestionDay);
         }
         catch (Exception ex) { Logger.LogWarning(ex, "Could not postpone suggestions."); error = "Could not save the priority change. Please try again."; }
         finally { saving = false; }
     }
-    private void Dismiss() { if (!saving) { visible = false; error = null; } }
+    private void Dismiss() { if (!saving) { visible = false; error = null; DeferAutomaticPrompts(); } }
     private void HandleKey(KeyboardEventArgs args) { if (args.Key == "Escape") Dismiss(); }
     private async Task Decide(Recommendation item, bool accept)
     {
@@ -141,7 +156,19 @@
         {
             await Planner.DecideAsync(item, accept);
             automatic = false;
-            suggestions = await Planner.GetSuggestionOptionsAsync(suggestionDay, DateTime.Now);
+            if (accept)
+            {
+                // Adding an activity completes this interaction. Do not replace the
+                // accepted card with another list or an empty suggestions dialog.
+                visible = false;
+                suggestions = [];
+                DeferAutomaticPrompts();
+            }
+            else
+            {
+                suggestions = await Planner.GetSuggestionOptionsAsync(suggestionDay, DateTime.Now);
+                if (suggestions.Count == 0) { visible = false; DeferAutomaticPrompts(); }
+            }
             await OnScheduled.InvokeAsync(suggestionDay);
         }
         catch (InvalidOperationException ex) { error = ex.Message; }
