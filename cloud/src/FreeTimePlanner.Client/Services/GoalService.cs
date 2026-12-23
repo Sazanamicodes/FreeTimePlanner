@@ -26,6 +26,7 @@ public sealed class GoalService(ICloudRecords store)
     }
     public async Task SaveAsync(PlannerGoal goal, IEnumerable<string> activityIds)
     {
+        using var session = store.BeginOperation();
         Validator.ValidateObject(goal, new ValidationContext(goal), true);
         if (string.IsNullOrWhiteSpace(goal.Title) || !Enum.IsDefined(goal.Term)) throw new InvalidOperationException("Enter a goal title and choose a valid term.");
         if (goal.Term == GoalTerm.ShortTerm && goal.WeeklyHours is null) throw new InvalidOperationException("Choose a weekly hours target for this short-term goal.");

@@ -178,7 +178,7 @@ public sealed class PlannerService(ICloudRecords store, GoalService goals)
     private async Task MutateAsync(Func<Task> action)
     {
         await writes.WaitAsync();
-        try { await action(); } finally { writes.Release(); }
+        try { using var session = store.BeginOperation(); await action(); } finally { writes.Release(); }
     }
 }
 public sealed record CloudAvailability(DateTime? Day, string StartTime, string EndTime, string? Group = null);

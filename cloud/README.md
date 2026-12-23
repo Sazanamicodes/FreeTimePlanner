@@ -18,13 +18,13 @@ The owner has run supabase/schema.sql successfully. The browser publishable key 
 
 Open FreeTimePlanner.Cloud.sln in Visual Studio and set FreeTimePlanner.Client as the startup project. Create a planner account separately from your Supabase dashboard account; confirm the email if requested. Sign in with the same planner account on other devices to use its cloud records.
 
-Sessions are in memory: reloading currently requires signing in again. Existing SQLite data has not been imported. Nothing has been published to GitHub Pages yet.
+Sign-in is stored in sessionStorage for the current tab and survives refresh. Five minutes without user activity clears it and returns to sign-in. The app is published on GitHub Pages; local SQLite data is intentionally not imported.
 
 ## Verification
 
 The client builds with zero errors using .NET SDK 10.0.403 and the scratch-only in-process WebAssembly task override in work/inprocess-wasm.targets. Ordinary builds in this agent environment still fail with MSB4216 when launching an external task host; the workaround is not shipped in the project. A package-audit warning remains because the environment cannot access the audit cache/feed.
 
-All 29 cloud adapter unit tests passed. Tests cover activity/schedule separation, date independence, scheduling conflicts, date moves, atomic acceptance requests, skip behavior, one-time acceptance, priority caps, weekly goal weights, future suggestion boundaries, stale availability and archiving. They use an in-memory JSON record adapter, not a live database.
+All 42 .NET tests and 10 browser session tests passed. Tests cover activity/schedule separation, date independence, scheduling conflicts, date moves, atomic acceptance requests, skip behavior, one-time acceptance, priority caps, weekly goal weights, future suggestion boundaries, stale availability and archiving. They use an in-memory JSON record adapter, not a live database.
 
 The development server responded HTTP 200, and the updated account screen was verified in the browser. Authenticated calendar/goal workflows still need a browser check after the owner signs in. An anonymous table read returned HTTP 401; authenticated isolation between two accounts remains unverified.
 
@@ -44,7 +44,7 @@ In GitHub repository Settings > Pages, choose **GitHub Actions** as the source b
 
 Supabase Authentication > URL Configuration: set Site URL to the public URL above and allow that URL for email confirmation redirects. Existing confirmed users can sign in directly. This hosting does not need your PC to stay running.
 
-The Blazor Release build and all 29 cloud adapter tests passed locally. The prepared artifact passed local HTTP checks for its repository base path, fallback page, CSS, configuration, Blazor loader and WebAssembly MIME type. A final browser automation check was unavailable. Simultaneous cross-device edits still need database-level conflict protection; background push notifications are not connected.
+The Blazor Release build and all 42 .NET tests and 10 browser session tests passed locally. The prepared artifact passed local HTTP checks for its repository base path, fallback page, CSS, configuration, Blazor loader and WebAssembly MIME type. A final browser automation check was unavailable. Simultaneous cross-device edits still need database-level conflict protection; background push notifications are not connected.
 
 ### Overall and daily availability
 
@@ -65,3 +65,11 @@ Automatic/manual suggestion cards exclude skipped activities for that day, one-t
 ### Suggestion dialog after calendar changes
 
 Accepting an activity closes the suggestion dialog and returns to the calendar. Skipping the last suggestion also closes it. Successful edits/placements and dismissals defer automatic popups for five minutes; Find something to do remains available immediately. Automatic requests that started before an editor opened are discarded, so a stale response cannot interrupt the user afterward.
+
+### Browser sign-in session
+
+The app restores access/refresh tokens from tab-scoped sessionStorage before loading the planner. Passwords are never saved. Pointer, keyboard, wheel and touch interaction renew a five-minute idle window. Reloading and background API calls/token renewal do not renew that window. Expiry is checked on each API request and when a backgrounded tab becomes visible again, in addition to a timer.
+
+Logout/expiry removes local session data immediately and makes a best-effort Supabase sign-out for the current session only. Refresh-token rotation is serialized; an expired request cannot restore sign-in or write an old operation into a different signed-in account. This is a browser-enforced idle timeout, not a change to Supabase's JWT lifetime or paid server-side session settings. Tab storage is normally cleared on close; browser tab/session restoration behavior varies, but the saved idle deadline is always checked before restoring sign-in.
+
+Session checks run with `dotnet test tests/FreeTimePlanner.Cloud.Tests` and `node --test tests/browser-session.test.mjs` from this folder. They use mocked auth/JS services and a controlled browser clock; no real credentials or accounts are needed. The automated interactive browser check was unavailable.

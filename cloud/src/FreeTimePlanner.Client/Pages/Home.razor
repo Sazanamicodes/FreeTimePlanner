@@ -1,7 +1,12 @@
 @page "/"
+@implements IDisposable
 @inject CloudStore Store
 <PageTitle>FreeTime Planner</PageTitle>
-@if (Store.SignedIn)
+@if (restoring)
+{
+    <p class="feedback" role="status">Restoring your session…</p>
+}
+else if (Store.SignedIn)
 {
     <div class="actions account-bar"><span class="notice">@Store.Email</span><button class="btn secondary" disabled="@busy" @onclick="SignOut">Sign out</button></div>
     @if (message is not null) { <p class="feedback" role="status">@message</p> }
@@ -21,12 +26,21 @@ else
         <div class="actions"><button type="submit" class="primary">Sign in</button><button type="button" class="btn secondary" @onclick="SignUp">Create account</button></div>
         </fieldset>
     </EditForm>
-    <p class="notice">Your Supabase dashboard login is separate from your planner account. Existing local SQLite data has not been imported.</p>
+    <p class="notice">Sign-in lasts for this tab and survives a refresh. You are signed out after five minutes without activity.</p>
     </section>
 }
 @code {
     private LoginModel login = new();
-    private bool busy;
+    private bool busy, restoring = true;
+    protected override async Task OnInitializedAsync()
+    {
+        Store.SessionChanged += SessionChanged;
+        try { await Store.InitializeAsync(); message = Store.SessionMessage; }
+        catch (Exception) { message = "Could not restore your session. Please reload and try again."; }
+        finally { restoring = false; }
+    }
+    private void SessionChanged() => _ = InvokeAsync(() => { message = Store.SessionMessage; login.Password = ""; StateHasChanged(); });
+    public void Dispose() => Store.SessionChanged -= SessionChanged;
     private string? message;
     private Task SignIn() => Run(async () => { await Store.SignInAsync(login.Email.Trim(), login.Password); login.Password = ""; });
     private Task SignUp() => Run(async () => {

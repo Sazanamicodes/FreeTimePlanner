@@ -29,6 +29,9 @@ jobs:
         uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
+      - name: Test browser session expiry and restoration
+        working-directory: cloud
+        run: node --test tests/browser-session.test.mjs
       - name: Test cloud scheduling and recommendations
         working-directory: cloud
         run: dotnet test tests/FreeTimePlanner.Cloud.Tests/FreeTimePlanner.Cloud.Tests.csproj --configuration Release
