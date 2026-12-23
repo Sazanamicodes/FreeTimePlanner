@@ -56,12 +56,15 @@ public sealed class CloudPlannerTests
         Assert.Empty((await Planner.LoadAsync(Day)).EligibleActivities);
         Assert.Single((await Planner.LoadAsync(Day.AddDays(1))).EligibleActivities);
     }
-    [Fact] public async Task OneTimeAcceptanceExcludesFutureSuggestions()
+    [Fact] public async Task OneTimeAcceptanceExcludesFutureSuggestionsButAllowsExplicitPlacement()
     {
         var activity = Reading("OneTime"); await Planner.SaveActivityAsync(activity);
         await Planner.ScheduleActivityAsync(activity.Id, Day.AddHours(18));
         Assert.Empty((await Planner.LoadAsync(Day.AddDays(1))).EligibleActivities);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => Planner.ScheduleActivityAsync(activity.Id, Day.AddDays(1).AddHours(18)));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Planner.DecideAsync(new(activity.Id, activity.Title,
+            Day.AddDays(1).AddHours(18), Day.AddDays(1).AddHours(18.5), 3, 3), true));
+        await Planner.ScheduleActivityAsync(activity.Id, Day.AddDays(1).AddHours(18));
+        Assert.Single((await Planner.LoadAsync(Day.AddDays(1))).Schedules);
     }
     [Fact] public async Task MaybeLaterIncreasesPriorityOnceAndCapsAtFive()
     {

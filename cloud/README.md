@@ -24,7 +24,7 @@ Sessions are in memory: reloading currently requires signing in again. Existing 
 
 The client builds with zero errors using .NET SDK 10.0.403 and the scratch-only in-process WebAssembly task override in work/inprocess-wasm.targets. Ordinary builds in this agent environment still fail with MSB4216 when launching an external task host; the workaround is not shipped in the project. A package-audit warning remains because the environment cannot access the audit cache/feed.
 
-All 21 cloud adapter unit tests passed. Tests cover activity/schedule separation, date independence, scheduling conflicts, date moves, atomic acceptance requests, skip behavior, one-time acceptance, priority caps, weekly goal weights, future suggestion boundaries, stale availability and archiving. They use an in-memory JSON record adapter, not a live database.
+All 29 cloud adapter unit tests passed. Tests cover activity/schedule separation, date independence, scheduling conflicts, date moves, atomic acceptance requests, skip behavior, one-time acceptance, priority caps, weekly goal weights, future suggestion boundaries, stale availability and archiving. They use an in-memory JSON record adapter, not a live database.
 
 The development server responded HTTP 200, and the updated account screen was verified in the browser. Authenticated calendar/goal workflows still need a browser check after the owner signs in. An anonymous table read returned HTTP 401; authenticated isolation between two accounts remains unverified.
 
@@ -44,7 +44,7 @@ In GitHub repository Settings > Pages, choose **GitHub Actions** as the source b
 
 Supabase Authentication > URL Configuration: set Site URL to the public URL above and allow that URL for email confirmation redirects. Existing confirmed users can sign in directly. This hosting does not need your PC to stay running.
 
-The Blazor Release build and all 21 cloud adapter tests passed locally. The prepared artifact passed local HTTP checks for its repository base path, fallback page, CSS, configuration, Blazor loader and WebAssembly MIME type. A final browser automation check was unavailable. Simultaneous cross-device edits still need database-level conflict protection; background push notifications are not connected.
+The Blazor Release build and all 29 cloud adapter tests passed locally. The prepared artifact passed local HTTP checks for its repository base path, fallback page, CSS, configuration, Blazor loader and WebAssembly MIME type. A final browser automation check was unavailable. Simultaneous cross-device edits still need database-level conflict protection; background push notifications are not connected.
 
 ### Overall and daily availability
 
@@ -55,3 +55,9 @@ Weekly groups and daily overrides use separate IDs in the existing `availability
 ### Time selection
 
 Overall hours and daily overrides use large From/Until buttons. Tap a time to open separate hour and minute columns, then choose Set. Cancel or Escape discards that picker draft. Save the surrounding form afterward to persist the range. Arrow keys, Home/End and Tab navigation are supported.
+
+### Manual calendar placement and suggestion history
+
+Place in calendar / dragging is an explicit choice and may reuse an activity at another available time. Prior accept/skip decisions do not block manual placement; duration, availability, active-activity and conflict checks still apply. A schedule and its acceptance record are saved together.
+
+Automatic/manual suggestion cards exclude skipped activities for that day, one-time activities with an existing linked calendar entry, and repeatable activities already scheduled on that day. Eligibility follows current calendar entries, so deleting or moving an event does not leave a stale accepted decision blocking its old date. Historical decision records remain available without requiring a database migration.

@@ -52,10 +52,7 @@ public sealed class PlannerService(ICloudRecords store, GoalService goals)
         var state = await ReadAsync();
         var schedules = state.Schedules.Where(s => s.Start < day.AddDays(1) && s.End > day).OrderBy(s => s.Start).ToList();
         var activities = state.Activities.Where(a => a.IsActive).OrderByDescending(a => a.Priority).ThenBy(a => a.Title).ToList();
-        var excluded = state.Decisions.Where(d =>
-            (d.Start.Date == day && d.Kind is DecisionKind.Accepted or DecisionKind.Rejected) ||
-            (d.Kind == DecisionKind.Accepted && activities.Any(a => a.Id == d.ActivityId && a.ActivityType == "OneTime")))
-            .Select(d => d.ActivityId).ToHashSet();
+        var excluded = activities.Where(a => IsSuggestionExcluded(state, a, day)).Select(a => a.Id).ToHashSet();
         var availability = await ReadAvailabilityAsync(day);
         var windows = availability.Windows;
         var free = windows.SelectMany(w => PlanningEngine.FindFreeTime(w.Start, w.End, schedules)).ToList();
@@ -100,40 +97,53 @@ public sealed class PlannerService(ICloudRecords store, GoalService goals)
         await store.SaveAsync("schedule", entry.Id, entry);
     });
     public Task DeleteScheduleAsync(string id) => MutateAsync(() => store.DeleteAsync("schedule", id));
-    public async Task ScheduleActivityAsync(string activityId, DateTime start)
+    // Explicit calendar placement is independent of accept/skip history. Users can reuse
+    // an activity at another free time, including after removing a previous calendar entry.
+    public Task ScheduleActivityAsync(string activityId, DateTime start) => MutateAsync(async () =>
     {
-        var activity = (await store.LoadAsync<Activity>("activity")).SingleOrDefault(a => a.Id == activityId && a.IsActive)
-            ?? throw new InvalidOperationException("Activity no longer exists. Refresh the planner.");
-        await DecideAsync(new(activity.Id, activity.Title, start, start.AddMinutes(activity.DurationMinutes), activity.Priority, activity.Interest), true);
-    }
+        var state = await ReadAsync();
+        var activity = FindActivity(state, activityId);
+        var entry = await CreatePlacementAsync(state, activity, start, start.AddMinutes(activity.DurationMinutes));
+        var decision = CreateDecision(activity.Id, entry.Start, entry.End, true);
+        await store.SaveBatchAsync([new("schedule", entry.Id, entry), new("decision", decision.Id, decision)]);
+    });
     public Task DecideAsync(Recommendation recommendation, bool accept) => MutateAsync(async () =>
     {
         var state = await ReadAsync();
-        var activity = state.Activities.SingleOrDefault(a => a.Id == recommendation.ActivityId && a.IsActive)
-            ?? throw new InvalidOperationException("Activity no longer exists. Refresh the planner.");
-        var day = recommendation.Start.Date;
-        if (state.Decisions.Any(d => d.ActivityId == activity.Id &&
-            ((d.Start.Date == day && d.Kind is DecisionKind.Accepted or DecisionKind.Rejected) ||
-             (activity.ActivityType == "OneTime" && d.Kind == DecisionKind.Accepted))))
-            throw new InvalidOperationException("This activity already has a decision. Refresh the planner.");
+        var activity = FindActivity(state, recommendation.ActivityId);
+        if (IsSuggestionExcluded(state, activity, recommendation.Start.Date))
+            throw new InvalidOperationException("This suggestion is no longer available. You can still use Place in calendar to choose another free time.");
         var changes = new List<CloudRecord>();
         if (accept)
         {
-            var end = recommendation.Start.AddMinutes(activity.DurationMinutes);
-            var windows = await WindowsAsync(day);
-            if (end != recommendation.End || !windows.Any(w => recommendation.Start >= w.Start && end <= w.End))
-                throw new InvalidOperationException("The activity or availability changed. Refresh the planner.");
-            if (state.Schedules.Any(s => PlanningEngine.Overlaps(s.Start, s.End, recommendation.Start, end)))
-                throw new InvalidOperationException("This time is now occupied. Refresh the planner.");
-            var entry = new ScheduleEntry { Id = Guid.NewGuid().ToString(), ActivityId = activity.Id, Title = activity.Title,
-                Start = recommendation.Start, End = end, Source = "Suggestion" };
+            var entry = await CreatePlacementAsync(state, activity, recommendation.Start, recommendation.End);
             changes.Add(new("schedule", entry.Id, entry));
         }
-        var decision = new RecommendationDecision { Id = Guid.NewGuid().ToString(), ActivityId = activity.Id,
-            Start = recommendation.Start, End = recommendation.End, Kind = accept ? DecisionKind.Accepted : DecisionKind.Rejected };
+        var decision = CreateDecision(activity.Id, recommendation.Start, recommendation.End, accept);
         changes.Add(new("decision", decision.Id, decision));
         await store.SaveBatchAsync(changes);
     });
+    private static Activity FindActivity(State state, string id) => state.Activities.SingleOrDefault(a => a.Id == id && a.IsActive)
+        ?? throw new InvalidOperationException("Activity no longer exists. Refresh the planner.");
+    private static bool IsSuggestionExcluded(State state, Activity activity, DateTime day) =>
+        state.Decisions.Any(d => d.ActivityId == activity.Id && d.Kind == DecisionKind.Rejected && d.Start.Date == day.Date) ||
+        state.Schedules.Any(s => s.ActivityId == activity.Id &&
+            (activity.ActivityType == "OneTime" || (s.Start < day.Date.AddDays(1) && s.End > day.Date)));
+    private async Task<ScheduleEntry> CreatePlacementAsync(State state, Activity activity, DateTime start, DateTime expectedEnd)
+    {
+        ValidateTitle(activity, activity.Title);
+        var end = start.AddMinutes(activity.DurationMinutes);
+        var windows = await WindowsAsync(start.Date);
+        if (end != expectedEnd || !windows.Any(w => start >= w.Start && end <= w.End))
+            throw new InvalidOperationException("The activity or availability changed. Refresh the planner.");
+        if (state.Schedules.Any(s => PlanningEngine.Overlaps(s.Start, s.End, start, end)))
+            throw new InvalidOperationException("This time is now occupied. Choose another free time.");
+        return new() { Id = Guid.NewGuid().ToString(), ActivityId = activity.Id, Title = activity.Title,
+            Start = start, End = end, Source = "Suggestion" };
+    }
+    private static RecommendationDecision CreateDecision(string activityId, DateTime start, DateTime end, bool accept) =>
+        new() { Id = Guid.NewGuid().ToString(), ActivityId = activityId, Start = start, End = end,
+            Kind = accept ? DecisionKind.Accepted : DecisionKind.Rejected };
     public Task BoostPrioritiesAsync(IEnumerable<string> activityIds) => MutateAsync(async () =>
     {
         var ids = activityIds.ToHashSet();
